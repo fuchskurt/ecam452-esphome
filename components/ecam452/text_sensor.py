@@ -1,0 +1,46 @@
+import esphome.codegen as cg
+import esphome.config_validation as cv
+from esphome.components import text_sensor
+from esphome.const import ENTITY_CATEGORY_DIAGNOSTIC
+
+from . import CONF_ECAM452_ID, ECAM452_BASE_SCHEMA
+
+# Config key -> schema; the key also names the hub setter (set_<key>_text_sensor).
+TYPES = {
+    "machine_state": text_sensor.text_sensor_schema(
+        icon="mdi:coffee-maker-check",
+    ),
+    "accessory": text_sensor.text_sensor_schema(
+        icon="mdi:attachment",
+    ),
+    "water_level": text_sensor.text_sensor_schema(
+        icon="mdi:cup-water",
+    ),
+    "warnings": text_sensor.text_sensor_schema(
+        icon="mdi:alert-circle",
+    ),
+    "favorites": text_sensor.text_sensor_schema(
+        icon="mdi:star",
+    ),
+    "serial": text_sensor.text_sensor_schema(
+        icon="mdi:identifier",
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+    ),
+    # WiFi state as seen by the TFT: "Enabled" or "Disabled" (toggled on EN-Pin).
+    "wifi_state": text_sensor.text_sensor_schema(
+        icon="mdi:wifi",
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+    ),
+}
+
+CONFIG_SCHEMA = ECAM452_BASE_SCHEMA.extend(
+    {cv.Optional(key): schema for key, schema in TYPES.items()}
+)
+
+
+async def to_code(config):
+    hub = await cg.get_variable(config[CONF_ECAM452_ID])
+    for key in TYPES:
+        if conf := config.get(key):
+            sens = await text_sensor.new_text_sensor(conf)
+            cg.add(getattr(hub, f"set_{key}_text_sensor")(sens))

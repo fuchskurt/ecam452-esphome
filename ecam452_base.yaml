@@ -1,0 +1,445 @@
+external_components:
+  - source:
+      type: git
+      url: https://codeberg/kurtfuchs/ecam452-esphome
+      ref: main
+    components: [ecam452]
+    refresh: 60s
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+
+logger:
+  baud_rate: 0
+
+uart:
+  id: stm32_uart
+  tx_pin: ${uart_tx_pin}
+  rx_pin: ${uart_rx_pin}
+  baud_rate: 115200
+  rx_buffer_size: 2048
+
+ecam452:
+  id: ecam
+  uart_id: stm32_uart
+  wlan_disable_pin:
+    number: ${wlan_disable_pin}
+    mode: { input: true, pulldown: true }
+
+binary_sensor:
+  - platform: ecam452
+    brewing:
+      name: "Brewing"
+    ready:
+      name: "Ready to Brew"
+    grounds_full:
+      name: "Grounds Container Full"
+
+sensor:
+  - platform: ecam452
+    brew_progress:
+      name: "Brew Progress"
+    descale_level:
+      name: "Descale Level"
+    filter_level:
+      name: "Filter Level"
+    filter_replacements:
+      name: "Filter Replacements Total"
+    total_water:
+      name: "Total Water Pumped"
+    on_time:
+      name: "Machine On Time"
+    pump_operations:
+      name: "Pump Operations Total"
+    total_coffee:
+      name: "Total Coffee Brewed"
+    total_espresso:
+      name: "Total Espresso Brewed"
+    total_latte:
+      name: "Total Latte Macchiato"
+    total_cappuccino:
+      name: "Total Cappuccino"
+    total_hot_water:
+      name: "Total Hot Water"
+    total_tea:
+      name: "Total Tea"
+    descale_cycles:
+      name: "Descale Cycles Total"
+    drinks_since_descale:
+      name: "Drinks Since Descale"
+    grounds_level:
+      name: "Grounds Container Level"
+    grounds_bin_level:
+      name: "Grounds Bin Counter Level"
+    beverage_water:
+      name: "Beverage Water Total"
+    b2c_coffee_water:
+      name: "Bean-to-Cup Coffee Water"
+    milk_frothing_time:
+      name: "Milk Frothing Time"
+    bean_dial:
+      name: "BeanAdapt: Recommended Grind"
+
+  - platform: wifi_signal
+    name: "WiFi Signal"
+    update_interval: 30s
+
+text_sensor:
+  - platform: ecam452
+    machine_state:
+      name: "Machine State"
+    accessory:
+      name: "Attached Accessory"
+    water_level:
+      name: "Water Level"
+    warnings:
+      name: "Machine Warnings"
+    favorites:
+      name: "Favorite Drinks"
+    serial:
+      name: "Machine Serial"
+    wifi_state:
+      name: "WiFi State (TFT)"
+
+select:
+  - platform: ecam452
+    temperature:
+      name: "Machine: Coffee Temperature"
+    auto_off:
+      name: "Machine: Auto-Off"
+    water_hardness:
+      name: "Machine: Water Hardness"
+    profile:
+      name: "User Profile: Active"
+    beanadapt:
+      name: "BeanAdapt: Active Profile"
+    recipe_drink:
+      name: "Recipe: Drink"
+    recipe_intensity:
+      name: "Recipe: Intensity"
+    bean_roast:
+      name: "BeanAdapt: Roast"
+    bean_taste:
+      name: "BeanAdapt: Taste"
+
+switch:
+  - platform: ecam452
+    energy_saving:
+      name: "Machine: Energy Saving"
+    beep:
+      name: "Machine: Beep"
+
+number:
+  - platform: ecam452
+    recipe_volume:
+      name: "Recipe: Volume"
+      mode: box
+    bean_grind:
+      name: "BeanAdapt: Grind Setting"
+      mode: box
+
+text:
+  - platform: ecam452
+    machine_pin:
+      name: "Machine: PIN"
+    beanadapt_rename:
+      name: "BeanAdapt: Rename Selected"
+    beanadapt_create:
+      name: "BeanAdapt: Create New"
+    user_create:
+      name: "User Profile: Create New"
+
+button:
+  - platform: ecam452
+    action: power
+    name: "Power"
+    icon: mdi:power
+
+  - platform: ecam452
+    action: cancel
+    name: "Cancel Brew"
+    icon: mdi:cancel
+
+  - platform: ecam452
+    action: recipe_write
+    name: "Recipe: Write"
+    entity_category: config
+    icon: mdi:content-save
+
+  - platform: ecam452
+    action: recipe_reset
+    name: "Recipe: Reset"
+    entity_category: config
+    icon: mdi:backup-restore
+
+  - platform: ecam452
+    action: beanadapt_delete
+    name: "BeanAdapt: Delete Selected"
+    entity_category: config
+    icon: mdi:delete
+
+  # Carafe
+
+  - platform: ecam452
+    drink: cb_cappuccino
+    name: "Carafe: Cappuccino"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: cb_coffee
+    name: "Carafe: Coffee"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: cb_coffee_pot
+    name: "Carafe: Coffee Pot"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: cb_coffee_ess
+    name: "Carafe: Espresso"
+    icon: mdi:coffee-outline
+
+  - platform: ecam452
+    drink: cb_latte
+    name: "Carafe: Latte"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: cb_capp_mug
+    name: "Carafe: Mug Cappuccino"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: cb_mug
+    name: "Carafe: Mug Coffee"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: cb_latte_mug
+    name: "Carafe: Mug Latte"
+    icon: mdi:coffee
+
+  # Coffee
+
+  - platform: ecam452
+    drink: 2x_espresso
+    name: "Coffee: 2x Espresso"
+    icon: mdi:coffee-outline
+
+  - platform: ecam452
+    drink: brew_over_ice
+    name: "Coffee: Brew Over Ice"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: coffee
+    name: "Coffee: Coffee"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: doppio_pl
+    name: "Coffee: Doppio Più"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: espresso
+    name: "Coffee: Espresso"
+    icon: mdi:coffee-outline
+
+  - platform: ecam452
+    drink: espresso_bs
+    name: "Coffee: Espresso Bello Scuro"
+    icon: mdi:coffee-outline
+
+  - platform: ecam452
+    drink: long_coffee
+    name: "Coffee: Long Coffee"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: americano
+    name: "Coffee: Americano"
+    icon: mdi:coffee-to-go
+
+  - platform: ecam452
+    drink: coffee_pot
+    name: "Coffee: Coffee Pot"
+    icon: mdi:coffee
+
+  # Cold Milk
+
+  - platform: ecam452
+    drink: i_americano
+    name: "Cold Milk: Iced Americano"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: i_caffelatte
+    name: "Cold Milk: Iced Caffè Latte"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: i_cappuccino
+    name: "Cold Milk: Iced Cappuccino"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: i_capp_mix
+    name: "Cold Milk: Iced Cappuccino Mix"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: i_coldmilk
+    name: "Cold Milk: Iced Cold Milk"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: ice_espr
+    name: "Cold Milk: Iced Espresso"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: i_flatwhite
+    name: "Cold Milk: Iced Flat White"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: i_latte_macch
+    name: "Cold Milk: Iced Latte Macchiato"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: mi_americano
+    name: "Cold Milk: MyLatte Iced Americano"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: mi_cafflatt
+    name: "Cold Milk: MyLatte Iced Caffè Latte"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: mi_capp
+    name: "Cold Milk: MyLatte Iced Cappuccino"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: mi_capp_mix
+    name: "Cold Milk: MyLatte Iced Cappuccino Mix"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: mi_cold_milk
+    name: "Cold Milk: MyLatte Iced Cold Milk"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: mi_flat_white
+    name: "Cold Milk: MyLatte Iced Flat White"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: mi_latte_macch
+    name: "Cold Milk: MyLatte Iced Latte Macchiato"
+    icon: mdi:snowflake
+
+  - platform: ecam452
+    drink: mi_over_ice
+    name: "Cold Milk: MyLatte Over Ice"
+    icon: mdi:snowflake
+
+  # Hot Milk
+
+  - platform: ecam452
+    drink: caffelatte
+    name: "Hot Milk: Caffè Latte"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: cappuccino
+    name: "Hot Milk: Cappuccino"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: capp_doppio_pl
+    name: "Hot Milk: Cappuccino Doppio Più"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: capp_reverse
+    name: "Hot Milk: Cappuccino Reverse"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: espr_macch
+    name: "Hot Milk: Espresso Macchiato"
+    icon: mdi:coffee-outline
+
+  - platform: ecam452
+    drink: flat_white
+    name: "Hot Milk: Flat White"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: hot_milk
+    name: "Hot Milk: Hot Milk"
+    icon: mdi:cup
+
+  - platform: ecam452
+    drink: latte_macch
+    name: "Hot Milk: Latte Macchiato"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: m_americano
+    name: "Hot Milk: MyLatte Americano"
+    icon: mdi:coffee-to-go
+
+  - platform: ecam452
+    drink: m_caffelatte
+    name: "Hot Milk: MyLatte Caffè Latte"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: m_cappuccino
+    name: "Hot Milk: MyLatte Cappuccino"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: m_capp_mix
+    name: "Hot Milk: MyLatte Cappuccino Mix"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: m_flat_white
+    name: "Hot Milk: MyLatte Flat White"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: m_hot_milk
+    name: "Hot Milk: MyLatte Hot Milk"
+    icon: mdi:cup
+
+  - platform: ecam452
+    drink: m_latte_macch
+    name: "Hot Milk: MyLatte Latte Macchiato"
+    icon: mdi:coffee
+
+  - platform: ecam452
+    drink: cortado
+    name: "Hot Milk: Cortado"
+    icon: mdi:coffee
+
+  # Water
+
+  - platform: ecam452
+    drink: hot_water
+    name: "Water: Hot Water"
+    icon: mdi:water-boiler
+
+  - platform: ecam452
+    drink: tea
+    name: "Water: Tea"
+    icon: mdi:tea
