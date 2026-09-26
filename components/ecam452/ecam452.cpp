@@ -439,7 +439,6 @@ namespace ecam452 {
         ESP_LOGCONFIG(TAG, "ECAM452:");
         if (wlan_pin_ != nullptr)
             LOG_PIN("  WLAN-disable pin: ", wlan_pin_);
-        this->check_uart_settings(115200);
     }
 
     void ECAM452::loop()
