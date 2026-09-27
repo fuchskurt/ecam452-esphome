@@ -1,7 +1,7 @@
 external_components:
   - source:
       type: git
-      url: https://codeberg/kurtfuchs/ecam452-esphome
+      url: https://codeberg.org/kurtfuchs/ecam452-esphome.git
       ref: main
     components: [ecam452]
     refresh: 60s

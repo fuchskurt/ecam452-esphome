@@ -27,7 +27,7 @@ ota:
 
 packages:
   ecam452:
-    url: https://codeberg/kurtfuchs/ecam452-esphome
+    url: https://codeberg.org/kurtfuchs/ecam452-esphome.git
     ref: main
     refresh: 60s
     files:
