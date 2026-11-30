@@ -10,7 +10,7 @@ ButtonAction = ecam452_ns.enum("ButtonAction", is_class=True)
 CONF_DRINK = "drink"
 CONF_ACTION = "action"
 
-# Drink key -> wire id. Keep in sync with BREW_CMDS in ecam452.cpp.
+# Drink key -> wire id. Keep in sync with BREW_CMDS in ecam452_protocol.cpp.
 DRINKS = {
     # Coffee / espresso (accessory: any)
     "espresso": 0x01,

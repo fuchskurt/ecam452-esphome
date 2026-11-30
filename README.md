@@ -1,113 +1,116 @@
 # ecam452-esphome
 
-Custom ESPHome firmware for the De'Longhi Eletta Explore ECAM452 coffee machine.
+ESPHome firmware for the De'Longhi Eletta Explore ECAM452 coffee machine.
 
-It replaces the factory AY008ESP1 (ESP32-WROVER-B) WiFi module with an ESP32-C6
-and gives you full local Home Assistant control over UART, with no cloud account
-and no De'Longhi app required. You can brew any drink, read the machine state,
-edit recipes, manage profiles and watch the maintenance counters straight from
-Home Assistant.
+An ESP32-C6 replaces the factory AY008ESP1 (ESP32-WROVER-B) WiFi module and talks
+to the machine's STM32 over UART. Everything runs locally in Home Assistant, with
+no cloud account or De'Longhi app: brew any drink, read the machine state, edit
+recipes, manage profiles and track the maintenance counters.
 
-The protocol notes behind this firmware live in [PROTOCOL.md](PROTOCOL.md).
+The UART protocol is documented in [PROTOCOL.md](PROTOCOL.md).
 
 ## Hardware
 
-- Target board: ESP32-C6 (for example the ESP32-C6-Zero or esp32-c6-devkitc-1)
-- Connector: J1A, a precision machine-pin female socket, 2.54 mm pitch, 8 pin
-- Link: UART 115200 8N1, framed with a CRC16/AUG-CCITT checksum
+- Board: ESP32-C6 (e.g. ESP32-C6-Zero or esp32-c6-devkitc-1)
+- Connector: J1A, 8-pin machine-pin socket, 2.54 mm pitch
+- Link: UART 115200 8N1 at 3.3 V
 
-### Wiring
+| J1A pin | Signal   | ESP32-C6                 | Notes                          |
+| ------- | -------- | ------------------------ | ------------------------------ |
+| 1       | IO0      | not connected            |                                |
+| 2       | IO2      | not connected            |                                |
+| 3       | IO15     | not connected            |                                |
+| 4       | 3.3V     | 3V3                      |                                |
+| 5       | STM32 TX | GPIO2 (UART RX)          | 100 Ω series resistor on board |
+| 6       | STM32 RX | GPIO3 (UART TX)          | 100 Ω series resistor on board |
+| 7       | EN-Pin   | GPIO14 (input, pulldown) | TFT WLAN-disable request       |
+| 8       | GND      | GND                      |                                |
 
-The machine's main board exposes eight pins under the WiFi module. Only five of
-them matter:
-
-| J1A pin | Signal   | ESP32-C6               | Notes                                |
-| ------- | -------- | ---------------------- | ------------------------------------ |
-| 1       | IO0      | leave unconnected      |                                      |
-| 2       | IO2      | leave unconnected      |                                      |
-| 3       | IO15     | leave unconnected      |                                      |
-| 4       | 3.3V     | 3V3                    |                                      |
-| 5       | STM32 TX | GP2 (UART RX)          | 100 ohm series resistor on the board |
-| 6       | STM32 RX | GP3 (UART TX)          | 100 ohm series resistor on the board |
-| 7       | EN-Pin   | GP14 (input, pulldown) | TFT WLAN-disable request             |
-| 8       | GND      | GND                    |                                      |
-
-The three pins are set as substitutions in your device YAML (`uart_tx_pin`,
-`uart_rx_pin`, `wlan_disable_pin`) and feed the `uart:` block and the `ecam452:`
-component config in `ecam452_base.yaml`.
+The pins are set by the `uart_tx_pin`, `uart_rx_pin` and `wlan_disable_pin`
+substitutions.
 
 ## Usage
 
-Copy `ecam452.yaml` into the device config, adjust the
-substitutions, the `esp32:` block and the network blocks, then flash. All the
-entities and logic live in `ecam452_base.yaml`, which `ecam452.yaml` pulls in as a
-package.
+Copy `ecam452.yaml` into your ESPHome dashboard, adjust the substitutions, the
+`esp32:` block and the network blocks, then flash:
+
+```bash
+esphome run ecam452.yaml
+```
+
+It pulls in `ecam452_base.yaml` (all entities) and the `ecam452` component from
+this repository, so nothing else needs to be copied. Add these keys to your
+`secrets.yaml`:
+
+```yaml
+wifi_ssid: "your-network"
+wifi_password: "your-password"
+ecam452_enc_key: "base64-api-key"
+ecam452_ota_password: "your-ota-password"
+```
 
 ## Entities
 
-Home Assistant groups these into the device's Controls, Configuration and
-Diagnostic sections. The names use a `Group: Name` prefix so related entities sit
-next to each other.
+Names use a `Group: Name` prefix so related entities sort together.
 
 **Controls**
 
 - Power (toggle) and Cancel Brew.
-- One button per drink, named by category so they cluster: `Carafe:`,
-  `Coffee:`, `Hot Milk:`, `Cold Milk:`, `Water:`.
+- One button per drink, grouped as `Carafe:`, `Coffee:`, `Hot Milk:`,
+  `Cold Milk:` and `Water:`.
 - Status: Brew Progress, Machine State, Attached Accessory, Water Level, Machine
-  Warnings, Favorite Drinks, plus Brewing, Ready to Brew and Grounds Container
-  Full.
-- Maintenance levels: Descale Level, Filter Level, Grounds Container Level.
+  Warnings, Favorite Drinks, Brewing, Ready to Brew, Grounds Container Full.
+- Levels: Descale Level, Filter Level, Grounds Container Level.
 
 **Configuration**
 
-- `Machine:` Coffee Temperature, Auto-Off, Water Hardness, Energy Saving, Beep,
-  PIN.
-- `User Profile:` Active (the TFT user, with names read from the machine), Create
-  New.
-- `BeanAdapt:` Active Profile (names read live, follows switches made on the
-  TFT), Roast, Taste, Grind Setting, Create New, Rename Selected, plus the
-  Delete Selected button.
-- `Recipe:` Drink, Volume, Intensity, Write, Reset. Picking a drink reads its
-  stored recipe back from the machine, so Volume and Intensity show the real
-  values.
+- `Machine:` Coffee Temperature, Auto-Off, Water Hardness, Energy Saving, Beep, PIN.
+- `User Profile:` Active, Create New. Names are read from the machine.
+- `BeanAdapt:` Active Profile, Roast, Taste, Grind Setting, Create New, Rename
+  Selected, Delete Selected. Profile names are read from the machine and the
+  active profile follows switches made on the TFT.
+- `Recipe:` Drink, Volume, Intensity, Write, Reset. Selecting a drink loads its
+  stored volume and intensity.
 
 **Diagnostic**
 
-- Lifetime counters (coffee, espresso, latte, cappuccino, hot water, tea, pump
-  operations, filter replacements and descale cycles), Total Water Pumped in
-  litres (with the `water` device class, so it can feed the Home Assistant
-  water dashboard), per-beverage water, milk frothing time, on-time in hours,
-  drinks since descale, a second independent Grounds Bin Counter Level
-  percentage (full at ~452), BeanAdapt recommended grind, Machine Serial and
-  WiFi State (TFT). Raw counters that only duplicate a percentage, static
-  service thresholds and the machine's internal descale-calc accumulators are
-  not exposed; undecoded UART frames are logged (once per prop code) instead of
-  being published as an entity.
+- Lifetime counters: coffee, espresso, latte, cappuccino, hot water, tea, pump
+  operations, filter replacements, descale cycles.
+- Total Water Pumped in litres (`water` device class, usable in the Home
+  Assistant water dashboard), per-beverage water, milk frothing time, on-time,
+  drinks since descale, Grounds Bin Counter Level, BeanAdapt recommended grind,
+  Machine Serial, WiFi State (TFT).
 
-Milk, iced and water drinks are gated in firmware. A button press is ignored, and
-logged, unless the matching carafe or dispenser is attached. Brews are also
-blocked when the grounds bin is full, the water tank is missing or the water is
-empty.
+Undecoded UART frames are logged once per prop code.
 
-The component exposes a few advanced calls (`write_beanadapt`,
-`calibrate_beanadapt`, `create_profile`, `delete_profile`, `read_recipe`,
-`read_beanadapt`, `write_favorites`, `brew`) that you can drive from your own
-lambdas via `id(ecam)` if you want more than the built-in entities. The
-monitor problem flags that are folded into the "Machine Warnings" text sensor
-(`tank_missing`,
-`water_empty`, `water_above_mark`, `grounds_alert`, `milk_clean`) can also be
-exposed as individual binary sensors by adding them to the
-`binary_sensor: - platform: ecam452` block.
+### Brew interlocks
 
-### Hiding drink buttons when the accessory is missing
+A drink is refused (and the reason logged) when the water tank is missing, the
+water is empty, the grounds container is full, or the drink needs an accessory
+that is not attached: hot milk drinks need the hot milk carafe, iced drinks and
+the `Carafe:` latte/cappuccino drinks the cold milk carafe, and hot water, tea
+and americano the water spout. Hot milk drinks are also refused while the milk
+carafe needs cleaning.
 
-The firmware already refuses a milk, iced or water drink unless the matching
-carafe or dispenser is on the port. Home Assistant cannot grey out a button at
-runtime, so to also hide the buttons on a dashboard use a conditional card driven
-by the `Attached Accessory` text sensor. Its values are `None`, `Water Spout`,
+### Advanced
+
+Machine Warnings summarises tank missing, water empty, grounds container full
+and clean milk carafe. The `binary_sensor:` platform block also accepts
+`tank_missing`, `water_empty`, `milk_clean`, `grounds_alert` and
+`water_above_mark` as separate entities; the last two are not part of Machine
+Warnings.
+
+The hub (`id(ecam)`) also exposes calls for your own lambdas, e.g. `brew`,
+`read_recipe`, `write_favorites`, `read_beanadapt`, `write_beanadapt`,
+`calibrate_beanadapt`, `create_profile` and `delete_profile`. See
+[`ecam452.h`](components/ecam452/ecam452.h).
+
+### Hiding drink buttons without the accessory
+
+Home Assistant cannot disable a button at runtime, but a conditional card on the
+`Attached Accessory` sensor can hide them. Its values are `None`, `Water Spout`,
 `Hot Milk Carafe`, `Hot Milk Carafe (Cleaning)`, `Cold Milk Carafe` and
-`Cold Milk Carafe (Cleaning)`:
+`Cold Milk Carafe (Cleaning)`.
 
 ```yaml
 type: conditional
@@ -130,45 +133,17 @@ water, tea and americano. Adjust the entity IDs to match your device name.
 ## Repository layout
 
 ```
-ecam452-esphome/
-  components/
-    ecam452/
-      __init__.py            Hub component (uart, wlan_disable_pin)
-      sensor.py              Entity platforms: each declares its entities in
-      binary_sensor.py       YAML and wires them to the hub via codegen
-      text_sensor.py
-      select.py
-      switch.py
-      number.py
-      button.py              One entry per drink (`drink:`) or action (`action:`)
-      text.py
-      ecam452.h / .cpp       C++ hub (protocol, framing, polling, dispatch)
-      ecam452_entities.h/.cpp Select/switch/button/number/text subclasses
-  ecam452_base.yaml    ESPHome package (hardware plus all entities)
-  ecam452.yaml         Deployable device config (includes the base package)
-  README.md
-  PROTOCOL.md
+components/ecam452/
+  __init__.py              hub config (uart, wlan_disable_pin)
+  *.py                     entity platforms (sensor, select, button, ...)
+  ecam452.h / .cpp         hub: UART I/O, polling, brewing, machine state
+  ecam452_profiles.cpp     recipes, user profiles, favourites, BeanAdapt
+  ecam452_protocol.h/.cpp  framing, CRC, brew table, packet decoding
+  ecam452_entities.h/.cpp  select / switch / button / number / text classes
+ecam452_base.yaml          ESPHome package with all entities
+ecam452.yaml               device config to copy
 ```
-
-## Protocol
-
-See [PROTOCOL.md](PROTOCOL.md) for the reverse-engineered UART protocol as it is
-implemented here: the frame and
-CRC format, the brew sequence, the monitor packet, the keep-alive and WLAN
-handshake, settings, telemetry and the profile and recipe commands.
 
 ## License
 
-Copyright 2026 Kurt Fuchs
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+[Apache License 2.0](LICENSE).

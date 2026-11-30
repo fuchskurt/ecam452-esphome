@@ -26,7 +26,7 @@ TYPES = {
         icon="mdi:identifier",
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     ),
-    # WiFi state as seen by the TFT: "Enabled" or "Disabled" (toggled on EN-Pin).
+    # "Enabled" / "Disabled", following the TFT's WLAN-disable request.
     "wifi_state": text_sensor.text_sensor_schema(
         icon="mdi:wifi",
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,

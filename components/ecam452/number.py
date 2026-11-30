@@ -10,8 +10,7 @@ ECAM452Number = ecam452_ns.class_("ECAM452Number", number.Number, cg.Component)
 UNIT_MILLILITRE = "mL"
 
 # Config key -> (min, max, step, initial, unit, icon). The key also names the
-# hub setter (set_<key>_number). Both are optimistic value holders consumed by
-# the Recipe: Write / BeanAdapt: Create actions.
+# hub setter (set_<key>_number). Both are inputs for recipe_write / beanadapt_create.
 TYPES = {
     "recipe_volume": (20, 420, 5, 40, UNIT_MILLILITRE, "mdi:cup-water"),
     "bean_grind": (1, 7, 1, 4, None, "mdi:cog"),
@@ -23,7 +22,7 @@ CONFIG_SCHEMA = ECAM452_BASE_SCHEMA.extend(
             ECAM452Number,
             entity_category=ENTITY_CATEGORY_CONFIG,
             icon=icon,
-            unit_of_measurement=unit if unit else cv.UNDEFINED,
+            unit_of_measurement=unit or cv.UNDEFINED,
         ).extend(cv.COMPONENT_SCHEMA)
         for key, (_, _, _, _, unit, icon) in TYPES.items()
     }

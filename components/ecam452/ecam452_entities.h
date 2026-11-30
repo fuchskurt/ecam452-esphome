@@ -25,84 +25,80 @@
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/text/text.h"
 
-namespace esphome {
-namespace ecam452 {
+namespace esphome::ecam452 {
 
-    enum class SelectType : uint8_t {
-        TEMPERATURE,
-        AUTO_OFF,
-        WATER_HARDNESS,
-        PROFILE,
-        BEANADAPT,
-        RECIPE_DRINK,
-        RECIPE_INTENSITY,
-        BEAN_ROAST, // wizard input, state only
-        BEAN_TASTE, // wizard input, state only
-    };
+enum class SelectType : uint8_t {
+  TEMPERATURE,
+  AUTO_OFF,
+  WATER_HARDNESS,
+  PROFILE,
+  BEANADAPT,
+  RECIPE_DRINK,
+  RECIPE_INTENSITY,
+  BEAN_ROAST,
+  BEAN_TASTE,
+};
 
-    class ECAM452Select : public select::Select, public Component, public Parented<ECAM452> {
-    public:
-        void set_type(SelectType t) { type_ = t; }
-        void set_initial_option(const std::string& o) { initial_ = o; }
-        void setup() override;
+class ECAM452Select : public select::Select, public Component, public Parented<ECAM452> {
+ public:
+  void set_type(SelectType type) { this->type_ = type; }
+  void set_initial_option(const char *option) { this->initial_ = option; }
+  void setup() override;
 
-    protected:
-        void control(const std::string& value) override;
-        SelectType type_ { SelectType::TEMPERATURE };
-        std::string initial_;
-    };
+ protected:
+  void control(size_t index) override;
+  SelectType type_{SelectType::TEMPERATURE};
+  const char *initial_{nullptr};
+};
 
-    enum class SwitchType : uint8_t { ENERGY_SAVING, BEEP };
+enum class SwitchType : uint8_t { ENERGY_SAVING, BEEP };
 
-    class ECAM452Switch : public switch_::Switch, public Parented<ECAM452> {
-    public:
-        void set_type(SwitchType t) { type_ = t; }
+class ECAM452Switch : public switch_::Switch, public Parented<ECAM452> {
+ public:
+  void set_type(SwitchType type) { this->type_ = type; }
 
-    protected:
-        void write_state(bool state) override;
-        SwitchType type_ { SwitchType::ENERGY_SAVING };
-    };
+ protected:
+  void write_state(bool state) override;
+  SwitchType type_{SwitchType::ENERGY_SAVING};
+};
 
-    enum class ButtonAction : uint8_t { BREW, POWER, CANCEL, RECIPE_WRITE, RECIPE_RESET, BEANADAPT_DELETE };
+enum class ButtonAction : uint8_t { BREW, POWER, CANCEL, RECIPE_WRITE, RECIPE_RESET, BEANADAPT_DELETE };
 
-    class ECAM452Button : public button::Button, public Parented<ECAM452> {
-    public:
-        void set_action(ButtonAction a) { action_ = a; }
-        void set_drink(uint8_t id)
-        {
-            action_ = ButtonAction::BREW;
-            drink_ = id;
-        }
+class ECAM452Button : public button::Button, public Parented<ECAM452> {
+ public:
+  void set_action(ButtonAction action) { this->action_ = action; }
+  void set_drink(uint8_t id) {
+    this->action_ = ButtonAction::BREW;
+    this->drink_ = id;
+  }
 
-    protected:
-        void press_action() override;
-        ButtonAction action_ { ButtonAction::BREW };
-        uint8_t drink_ { 0 };
-    };
+ protected:
+  void press_action() override;
+  ButtonAction action_{ButtonAction::BREW};
+  uint8_t drink_{0};
+};
 
-    // Optimistic value holder (Recipe: Volume, BeanAdapt: Grind Setting); the hub
-    // reads .state when the matching write/create action fires.
-    class ECAM452Number : public number::Number, public Component {
-    public:
-        void set_initial_value(float v) { initial_ = v; }
-        void setup() override { this->publish_state(initial_); }
+// Value holder read by the hub when the matching write / create action runs.
+class ECAM452Number : public number::Number, public Component {
+ public:
+  void set_initial_value(float value) { this->initial_ = value; }
+  void setup() override { this->publish_state(this->initial_); }
 
-    protected:
-        void control(float value) override { this->publish_state(value); }
-        float initial_ { 0 };
-    };
+ protected:
+  void control(float value) override { this->publish_state(value); }
+  float initial_{0};
+};
 
-    enum class TextType : uint8_t { PIN, BEANADAPT_RENAME, BEANADAPT_CREATE, USER_CREATE };
+enum class TextType : uint8_t { PIN, BEANADAPT_RENAME, BEANADAPT_CREATE, USER_CREATE };
 
-    class ECAM452Text : public text::Text, public Component, public Parented<ECAM452> {
-    public:
-        void set_type(TextType t) { type_ = t; }
-        void setup() override { this->publish_state(""); }
+class ECAM452Text : public text::Text, public Component, public Parented<ECAM452> {
+ public:
+  void set_type(TextType type) { this->type_ = type; }
+  void setup() override { this->publish_state(""); }
 
-    protected:
-        void control(const std::string& value) override;
-        TextType type_ { TextType::PIN };
-    };
+ protected:
+  void control(const std::string &value) override;
+  TextType type_{TextType::PIN};
+};
 
-} // namespace ecam452
-} // namespace esphome
+}  // namespace esphome::ecam452

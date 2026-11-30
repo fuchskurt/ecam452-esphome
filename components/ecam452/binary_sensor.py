@@ -1,16 +1,13 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import binary_sensor
-from esphome.const import (
-    DEVICE_CLASS_PROBLEM,
-    DEVICE_CLASS_RUNNING,
-)
+from esphome.const import DEVICE_CLASS_PROBLEM, DEVICE_CLASS_RUNNING
 
 from . import CONF_ECAM452_ID, ECAM452_BASE_SCHEMA
 
 # Config key -> schema; the key also names the hub setter (set_<key>_binary_sensor).
-# The problem flags below grounds_full are also folded into the "Machine Warnings"
-# text sensor; expose them individually only if you want separate HA entities.
+# grounds_full, tank_missing, water_empty and milk_clean are also summarised by the
+# "warnings" text sensor.
 TYPES = {
     "brewing": binary_sensor.binary_sensor_schema(
         device_class=DEVICE_CLASS_RUNNING,

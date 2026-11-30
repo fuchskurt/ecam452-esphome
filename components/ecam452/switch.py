@@ -9,8 +9,7 @@ ECAM452Switch = ecam452_ns.class_("ECAM452Switch", switch.Switch)
 SwitchType = ecam452_ns.enum("SwitchType", is_class=True)
 
 # Config key -> (C++ type, icon). The key also names the hub setter
-# (set_<key>_switch). State restore is disabled: both reflect (and are
-# overwritten by) the machine's own user_conf once it is read on connect.
+# (set_<key>_switch). Not restored: the state is read from the machine.
 TYPES = {
     "energy_saving": (SwitchType.ENERGY_SAVING, "mdi:leaf"),
     "beep": (SwitchType.BEEP, "mdi:volume-high"),
