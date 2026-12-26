@@ -46,7 +46,7 @@ DRINKS = {
     "i_coldmilk": 0x37,
     "i_caffelatte": 0x38,
     "ice_espr": 0x39,
-    # MyLatte hot (hot milk carafe)
+    # To go, hot (hot milk carafe)
     "m_americano": 0x50,
     "m_cappuccino": 0x51,
     "m_latte_macch": 0x52,
@@ -54,7 +54,7 @@ DRINKS = {
     "m_capp_mix": 0x54,
     "m_flat_white": 0x55,
     "m_hot_milk": 0x56,
-    # MyLatte iced (cold milk carafe)
+    # To go, iced (cold milk carafe)
     "mi_over_ice": 0x64,
     "mi_americano": 0x65,
     "mi_capp": 0x66,
@@ -63,7 +63,7 @@ DRINKS = {
     "mi_capp_mix": 0x69,
     "mi_flat_white": 0x6A,
     "mi_cold_milk": 0x6B,
-    # Bean-to-cup / carafe (cold milk carafe for the milk ones)
+    # Cold brew (milk drinks: cold milk carafe)
     "cb_coffee": 0x78,
     "cb_coffee_ess": 0x79,
     "cb_coffee_pot": 0x7A,

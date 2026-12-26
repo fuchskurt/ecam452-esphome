@@ -1,13 +1,31 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import binary_sensor
-from esphome.const import DEVICE_CLASS_PROBLEM, DEVICE_CLASS_RUNNING
+from esphome.const import (
+    DEVICE_CLASS_PROBLEM,
+    DEVICE_CLASS_RUNNING,
+    ENTITY_CATEGORY_DIAGNOSTIC,
+)
 
 from . import CONF_ECAM452_ID, ECAM452_BASE_SCHEMA
 
+
+def _problem(icon):
+    return binary_sensor.binary_sensor_schema(
+        device_class=DEVICE_CLASS_PROBLEM, icon=icon
+    )
+
+
+def _load(icon):
+    return binary_sensor.binary_sensor_schema(
+        device_class=DEVICE_CLASS_RUNNING,
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+        icon=icon,
+    )
+
+
 # Config key -> schema; the key also names the hub setter (set_<key>_binary_sensor).
-# grounds_full, tank_missing, water_empty and milk_clean are also summarised by the
-# "warnings" text sensor.
+# The "warnings" text sensor has all alarms in words.
 TYPES = {
     "brewing": binary_sensor.binary_sensor_schema(
         device_class=DEVICE_CLASS_RUNNING,
@@ -30,7 +48,7 @@ TYPES = {
     "water_above_mark": binary_sensor.binary_sensor_schema(
         icon="mdi:water-check",
     ),
-    "grounds_alert": binary_sensor.binary_sensor_schema(
+    "container_missing": binary_sensor.binary_sensor_schema(
         device_class=DEVICE_CLASS_PROBLEM,
         icon="mdi:delete-alert",
     ),
@@ -38,6 +56,18 @@ TYPES = {
         device_class=DEVICE_CLASS_PROBLEM,
         icon="mdi:spray-bottle",
     ),
+    "descale_due": _problem("mdi:water-boiler-alert"),
+    "filter_due": _problem("mdi:filter-remove"),
+    # A drink waits for beans or ground coffee.
+    "beans_empty": _problem("mdi:seed-off"),
+    "fault": _problem("mdi:alert"),
+    # Loads that are on
+    "heater": _load("mdi:fire"),
+    "pump": _load("mdi:pump"),
+    "grinder": _load("mdi:grain"),
+    "brew_unit_motor": _load("mdi:arrow-up-down"),
+    "boiler_valve": _load("mdi:valve"),
+    "outlet_valve": _load("mdi:valve"),
 }
 
 CONFIG_SCHEMA = ECAM452_BASE_SCHEMA.extend(

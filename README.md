@@ -56,10 +56,11 @@ Names use a `Group: Name` prefix so related entities sort together.
 **Controls**
 
 - Power (toggle) and Cancel Brew.
-- One button per drink, grouped as `Carafe:`, `Coffee:`, `Hot Milk:`,
+- One button per drink, grouped as `Cold Brew:`, `Coffee:`, `Hot Milk:`,
   `Cold Milk:` and `Water:`.
 - Status: Brew Progress, Machine State, Attached Accessory, Water Level, Machine
-  Warnings, Favorite Drinks, Brewing, Ready to Brew, Grounds Container Full.
+  Warnings, Favorite Drinks, Brewing, Ready to Brew, Grounds Container Full, Descaling Due,
+  Filter Used Up, Beans Empty, Machine Fault.
 - Levels: Descale Level, Filter Level, Grounds Container Level.
 
 **Configuration**
@@ -74,31 +75,36 @@ Names use a `Group: Name` prefix so related entities sort together.
 
 **Diagnostic**
 
-- Lifetime counters: coffee, espresso, latte, cappuccino, hot water, tea, pump
-  operations, filter replacements, descale cycles.
+- Boiler: temperature, target, Heater Level, Heater Power, Heater.
+- Water: Water Flow, Dispensed Water, Water Left, Pump, Boiler Valve, Outlet Valve.
+- Brew unit and grinder: position, motor, Grinder, Puck Thickness and the wanted one.
+- Mains Voltage and Frequency, Time Until Off, Last Fault, Reset Cause.
+- Lifetime counters: black coffees, coffee, espresso, latte, cappuccino, hot water, tea, cups
+  with user profile 1, filter replacements, descale cycles, drinks with descaling due,
+  milk cleanings.
 - Total Water Pumped in litres (`water` device class, usable in the Home
-  Assistant water dashboard), per-beverage water, milk frothing time, on-time,
-  drinks since descale, Grounds Bin Counter Level, BeanAdapt recommended grind,
-  Machine Serial, WiFi State (TFT).
+  Assistant water dashboard), water for black coffee, for coffee with milk and for milk steam,
+  Grounds Bin Counter Level, BeanAdapt recommended grind, Machine Serial, WiFi State (TFT).
+
+The first four groups come from the diagnostics packet, once per second while a program runs and
+every 5 s otherwise. Only changes are sent to Home Assistant.
 
 Undecoded UART frames are logged once per prop code.
 
 ### Brew interlocks
 
-A drink is refused (and the reason logged) when the water tank is missing, the
-water is empty, the grounds container is full, or the drink needs an accessory
+A drink is refused (and the reason logged) when the machine is busy, the water tank or the
+grounds container is missing, the water is empty, the grounds container is full, or the drink needs an accessory
 that is not attached: hot milk drinks need the hot milk carafe, iced drinks and
-the `Carafe:` latte/cappuccino drinks the cold milk carafe, and hot water, tea
+the `Cold Brew:` latte/cappuccino drinks the cold milk carafe, and hot water, tea
 and americano the water spout. Hot milk drinks are also refused while the milk
 carafe needs cleaning.
 
 ### Advanced
 
-Machine Warnings summarises tank missing, water empty, grounds container full
-and clean milk carafe. The `binary_sensor:` platform block also accepts
-`tank_missing`, `water_empty`, `milk_clean`, `grounds_alert` and
-`water_above_mark` as separate entities; the last two are not part of Machine
-Warnings.
+Machine Warnings has all alarms of the machine in words. The `binary_sensor:` platform block also
+accepts `tank_missing`, `container_missing`, `water_empty`, `milk_clean` and `water_above_mark` as
+separate entities.
 
 The hub (`id(ecam)`) also exposes calls for your own lambdas, e.g. `brew`,
 `read_recipe`, `write_favorites`, `read_beanadapt`, `write_beanadapt`,

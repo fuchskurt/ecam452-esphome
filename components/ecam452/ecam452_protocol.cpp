@@ -17,6 +17,7 @@
 #include "ecam452_protocol.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 #include "esphome/core/helpers.h"
@@ -83,7 +84,7 @@ static const BrewCmd BREW_CMDS[] = {
     {"i_coldmilk", 0x37, "0d1383f037030b021c060900bb1b01270106b917"},
     {"i_caffelatte", 0x38, "0d1a83f038030b001c060c010100411b010900ab02012701065db4"},
     {"ice_espr", 0x39, "0d1183f0390301003c1b010201270106c844"},
-    // MyLatte, hot milk carafe
+    // To go, hot milk carafe
     {"m_americano", 0x50, "0d1483f050031bff01005f0f010402012701065ce1"},
     {"m_cappuccino", 0x51, "0d1883f051030b021bff1c0201005a09013502012701068be4"},
     {"m_latte_macch", 0x52, "0d1883f052030b011bff1c0201004c09017f0201270106f4cd"},
@@ -91,7 +92,7 @@ static const BrewCmd BREW_CMDS[] = {
     {"m_capp_mix", 0x54, "0d1a83f054030b021bff1c020c0101005a09011502012701065242"},
     {"m_flat_white", 0x55, "0d1a83f055030b011bff1c020c0101005a09018602012701068782"},
     {"m_hot_milk", 0x56, "0d1383f056030b021bff1c020901bf270106ca33"},
-    // MyLatte, cold milk carafe
+    // To go, cold milk carafe
     {"mi_over_ice", 0x64, "0d1183f064031bff0100c802012701062109"},
     {"mi_americano", 0x65, "0d1483f065031bff0100370f00960201270106966e"},
     {"mi_capp", 0x66, "0d1883f066030b021bff1c06010041090061020127010675d9"},
@@ -100,15 +101,16 @@ static const BrewCmd BREW_CMDS[] = {
     {"mi_capp_mix", 0x69, "0d1a83f069030b021bff1c060c010100410900600201270106b813"},
     {"mi_flat_white", 0x6a, "0d1a83f06a030b011bff1c060c0101003c09006402012701062513"},
     {"mi_cold_milk", 0x6b, "0d1383f06b030b021bff1c0609009727010625be"},
-    // Bean-to-cup (milk drinks need the cold milk carafe)
-    {"cb_coffee", 0x78, "0d1183f078030100781b010201270106efcc"},
-    {"cb_coffee_ess", 0x79, "0d1183f0790301003c1b0102012701061504"},
-    {"cb_coffee_pot", 0x7a, "0d1183f07a030100781b000201270106ac86"},
-    {"cb_latte", 0x7b, "0d1883f07b030b011c0601003c1b0109009f0201270106c79e"},
-    {"cb_cappuccino", 0x7c, "0d1a83f07c030b020c011c0601003c1b0109005802012701065666"},
-    {"cb_mug", 0x8c, "0d1183f08c031bff0100b402012701066d9f"},
-    {"cb_latte_mug", 0x8d, "0d1883f08d030b011bff1c0601002809006a0201270106b5f6"},
-    {"cb_capp_mug", 0x8e, "0d1a83f08e030b021bff1c060c0101003c0900600201270106645a"},
+    // Cold brew (milk drinks need the cold milk carafe)
+    // Tag 0x1f = 3 marks a cold brew and 0x26 its strength. The amounts are those of the TFT.
+    {"cb_coffee", 0x78, "0d1283f0780302011b011f032601270106b449"},
+    {"cb_coffee_ess", 0x79, "0d1283f0790302011b011f032601270106f12a"},
+    {"cb_coffee_pot", 0x7a, "0d1283f07a0302011b011f0326012701063e8f"},
+    {"cb_latte", 0x7b, "0d1683f07b030b011c0602011b011f03260127010671cb"},
+    {"cb_cappuccino", 0x7c, "0d1883f07c030b020c011c0602011b011f0326012701068aef"},
+    {"cb_mug", 0x8c, "0d1283f08c0302011b011f0326012701066548"},
+    {"cb_latte_mug", 0x8d, "0d1683f08d030b011c0602011b011f032601270106b988"},
+    {"cb_capp_mug", 0x8e, "0d1883f08e030b021c060c0102011b011f03260127010605d9"},
 };
 
 const BrewCmd *find_brew(uint8_t id) {
@@ -119,14 +121,17 @@ const BrewCmd *find_brew(uint8_t id) {
   return nullptr;
 }
 
-std::vector<uint8_t> brew_frame(const BrewCmd &cmd, bool cancel) {
+std::vector<uint8_t> brew_frame(const BrewCmd &cmd, uint8_t user_slot, bool cancel) {
   std::vector<uint8_t> frame;
   parse_hex(cmd.hex, frame, strlen(cmd.hex) / 2);
-  if (cancel && frame.size() >= 8) {
+  if (frame.size() < 9)
+    return frame;
+  // The table has the frames of user profile 1.
+  frame.resize(frame.size() - 2);
+  frame.back() = recipe_tail(user_slot, RECIPE_PREPARE);
+  if (cancel)
     frame[5] = 0x02;
-    frame.resize(frame.size() - 2);
-    append_crc(frame);
-  }
+  append_crc(frame);
   return frame;
 }
 
@@ -140,45 +145,180 @@ uint8_t required_accessory(uint8_t id) {
   return ACC_ANY;
 }
 
+// d0 [len] 75 0f [accessory] [switches] [containers] [alarms 1, 2] [state] [sub] [progress] [alarms 3, 4] ...
 MonitorPacket parse_monitor(const uint8_t *frame, size_t len) {
   MonitorPacket p{};
   if (len < 19)
     return p;
   const uint8_t *d = frame + 4;
   p.accessory = d[0];
-  p.grounds_alert = d[1] & 0x08;
+  p.container_missing = d[1] & 0x08;
   p.tank_missing = d[1] & 0x10;
-  p.water_warning = d[1] & 0x40;
   p.water_above_mark = d[1] & 0x80;
-  p.latte_mode = d[2];
-  p.water_empty = d[3] & 0x01;
-  p.grounds_full = d[3] & 0x02;
-  p.milk_clean_required = d[4] & 0x40;
+  p.alarms = d[3] | (uint32_t) d[4] << 8 | (uint32_t) d[8] << 16 | (uint32_t) d[9] << 24;
   p.op_type = d[5];
   p.sub_state = d[6];
   p.progress = d[7];
-  p.water_below_mark = d[8] == 0x01;
   return p;
 }
 
 const char *state_name(const MonitorPacket &p) {
-  if (p.is_cold_standby())
-    return "standby";
-  if (p.is_heating())
-    return "heating";
-  if (p.is_rinsing())
-    return "rinsing";
-  if (p.is_cleaning())
-    return "cleaning";
-  if (p.is_brewing())
-    return "brewing";
-  if (p.is_milk_brewing())
-    return "milk";
-  if (p.is_water_disp())
-    return "dispensing";
-  if (p.is_warm_idle())
-    return "idle";
-  return "unknown";
+  switch (p.op_type) {
+    case STATE_STANDBY:
+      return "standby";
+    case STATE_TURNING_ON:
+      return "heating";
+    case STATE_TURNING_OFF:
+      return "turning off";
+    case STATE_DESCALING:
+      return "descaling";
+    case STATE_STEAM:
+      return "steam";
+    case STATE_BREW_UNIT_BLOCKED:
+      return "brew unit blocked";
+    case STATE_COFFEE:
+      return p.is_idle() ? "idle" : "brewing";
+    case STATE_RINSING:
+    case STATE_COLD_RINSE:
+    case STATE_HOT_RINSE:
+      return "rinsing";
+    case STATE_MILK:
+      return "milk";
+    case STATE_WATER:
+      return "dispensing";
+    case STATE_CLEANING_MILK:
+      return "cleaning";
+    case STATE_FILLING:
+      return "filling";
+    case STATE_EMPTYING:
+      return "emptying";
+    case STATE_BREW_UNIT_MISSING:
+      return "brew unit missing";
+    case STATE_BREW_UNIT_CARE:
+      return "brew unit care";
+    case STATE_RESET:
+      return "factory reset";
+    default:
+      return "unknown";
+  }
+}
+
+static void append_text(std::string &list, const char *text) {
+  if (!list.empty())
+    list += ", ";
+  list += text;
+}
+
+std::string alarm_text(uint32_t alarms, bool container_missing) {
+  static constexpr struct {
+    uint32_t bit;
+    const char *text;
+  } ALARMS[] = {
+      {ALARM_TANK_MISSING, "Water tank missing"},
+      {ALARM_WATER_EMPTY, "Water empty"},
+      {ALARM_GROUNDS_FULL, "Grounds container full"},
+      {ALARM_BEANS_EMPTY | ALARM_NO_COFFEE, "No beans"},
+      {ALARM_MILK_CLEAN, "Clean milk carafe"},
+      {ALARM_DESCALE, "Descale"},
+      {ALARM_FILTER, "Replace filter"},
+      {ALARM_TOO_FINE, "Ground too fine"},
+      {ALARM_TOO_MUCH_COFFEE, "Too much coffee"},
+      {ALARM_BREW_UNIT_MISSING, "Brew unit missing"},
+      {ALARM_BREW_UNIT, "Brew unit fault"},
+      {ALARM_WATER_CIRCUIT, "No water flow"},
+      {ALARM_BOILER, "Boiler fault"},
+      {ALARM_EEPROM, "Settings memory fault"},
+      {ALARM_SERVICE, "Service needed"},
+  };
+  std::string out;
+  for (const auto &alarm : ALARMS) {
+    if (alarms & alarm.bit)
+      append_text(out, alarm.text);
+  }
+  if (container_missing)
+    append_text(out, "Grounds container missing");
+  return out.empty() ? "OK" : out;
+}
+
+// Offsets are those of the whole frame, see PROTOCOL.md.
+bool parse_diagnostics(const uint8_t *frame, size_t len, DiagnosticsPacket &out) {
+  if (len < 63)
+    return false;
+  const uint8_t loads = frame[14];
+  out.motor_up = loads & 0x01;
+  out.motor_home = loads & 0x02;
+  out.heater = loads & 0x04;
+  out.pump = loads & 0x08;
+  out.grinder = loads & 0x10;
+  out.valve_boiler = loads & 0x40;
+  out.valve_outlet = loads & 0x80;
+  out.auxiliary = frame[15] & 0x80;
+  out.fault = frame[13];
+  out.grounds = frame[18] * 10;
+  out.voltage = be16(frame + 19);
+  out.position = be16(frame + 21);
+  out.volume = be16(frame + 25);
+  out.water_left = be16(frame + 27);
+  out.flow = frame[29] / 10.0f;
+  out.reset_cause = frame[36];
+  out.boiler = frame[41];
+  out.target = frame[42];
+  out.heater_level = std::min<uint8_t>(frame[45], 10);
+  out.frequency = frame[46] == 0xff ? 0 : frame[46];
+  out.puck = frame[53];
+  out.puck_wanted = frame[54];
+  out.until_off = be16(frame + 55);
+  return true;
+}
+
+std::string fault_text(uint8_t code) {
+  switch (code) {
+    case 0x00:
+      return "None";
+    case 0x01:
+      return "Brew unit missing";
+    case 0x02:
+      return "Brew unit blocked";
+    case 0x07:
+      return "Brew unit went too far";
+    case 0x08:
+      return "Brew unit moved too long";
+    case 0x09:
+      return "Brew unit switches";
+    case 0x0b:
+      return "Brew unit stopped";
+    case 0x0c:
+      return "Brew unit tried too often";
+    case 0x15:
+    case 0x16:
+      return "No water flow";
+    case 0x17:
+      return "Tank empty";
+    case 0x29:
+      return "Boiler sensor";
+    case 0x2a:
+      return "Boiler does not heat as expected";
+    default: {
+      char text[16];
+      snprintf(text, sizeof(text), "Code 0x%02x", code);
+      return text;
+    }
+  }
+}
+
+// RCC_CSR2 of the STM32G0, bit 31 (low power) in bit 0 down to bit 25 (option bytes) in bit 6.
+std::string reset_text(uint8_t cause) {
+  static constexpr const char *CAUSES[] = {"Low power", "Window watchdog", "Watchdog",    "Software",
+                                           "Power on",  "Reset pin",       "Option bytes"};
+  // The other causes pull the reset pin, too.
+  static constexpr uint8_t PIN = 1 << 5;
+  const uint8_t shown = (cause & ~PIN & 0x7f) != 0 ? cause & ~PIN : cause;
+  std::string out;
+  for (size_t i = 0; i < 7; i++) {
+    if (shown & (1 << i))
+      append_text(out, CAUSES[i]);
+  }
+  return out.empty() ? "Unknown" : out;
 }
 
 const char *accessory_name(uint8_t accessory) {
@@ -268,25 +408,11 @@ BeanAdaptResult beanadapt_calc(const std::string &roast, int grinder, const std:
   return {b0, b1, (uint8_t) std::clamp(b2, 1, 7), dial};
 }
 
+// From the table of the machine, which knows the tags 0x00 to 0x27.
 int recipe_tag_len(uint8_t tag) {
-  switch (tag) {
-    case 0x01:
-    case 0x09:
-    case 0x0f:
-    case 0x27:
-      return 2;
-    case 0x02:
-    case 0x08:
-    case 0x0b:
-    case 0x0c:
-    case 0x0d:
-    case 0x19:
-    case 0x1b:
-    case 0x1c:
-      return 1;
-    default:
-      return -1;
-  }
+  if (tag > 0x27)
+    return -1;
+  return tag == 0x01 || tag == 0x09 || tag == 0x0f ? 2 : 1;
 }
 
 }  // namespace esphome::ecam452

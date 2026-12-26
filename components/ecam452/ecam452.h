@@ -68,8 +68,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_SENSOR(filter_level)
   SUB_SENSOR(filter_replacements)
   SUB_SENSOR(total_water)
-  SUB_SENSOR(on_time)
-  SUB_SENSOR(pump_operations)
+  SUB_SENSOR(cups_user_1)
+  SUB_SENSOR(total_black_coffee)
   SUB_SENSOR(total_coffee)
   SUB_SENSOR(total_espresso)
   SUB_SENSOR(total_latte)
@@ -77,13 +77,28 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_SENSOR(total_hot_water)
   SUB_SENSOR(total_tea)
   SUB_SENSOR(descale_cycles)
-  SUB_SENSOR(drinks_since_descale)
+  SUB_SENSOR(drinks_overdue)
+  SUB_SENSOR(milk_cleanings)
   SUB_SENSOR(grounds_level)
   SUB_SENSOR(grounds_bin_level)
-  SUB_SENSOR(beverage_water)
-  SUB_SENSOR(b2c_coffee_water)
-  SUB_SENSOR(milk_frothing_time)
+  SUB_SENSOR(black_coffee_water)
+  SUB_SENSOR(milk_coffee_water)
+  SUB_SENSOR(steam_water)
   SUB_SENSOR(bean_dial)
+  // Diagnostics (7a 0f)
+  SUB_SENSOR(boiler_temperature)
+  SUB_SENSOR(boiler_target)
+  SUB_SENSOR(heater_level)
+  SUB_SENSOR(heater_power)
+  SUB_SENSOR(mains_voltage)
+  SUB_SENSOR(mains_frequency)
+  SUB_SENSOR(brew_unit_position)
+  SUB_SENSOR(water_flow)
+  SUB_SENSOR(dispensed_water)
+  SUB_SENSOR(water_left)
+  SUB_SENSOR(puck_thickness)
+  SUB_SENSOR(puck_thickness_wanted)
+  SUB_SENSOR(until_off)
   SUB_TEXT_SENSOR(machine_state)
   SUB_TEXT_SENSOR(accessory)
   SUB_TEXT_SENSOR(water_level)
@@ -91,14 +106,26 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_TEXT_SENSOR(favorites)
   SUB_TEXT_SENSOR(serial)
   SUB_TEXT_SENSOR(wifi_state)
+  SUB_TEXT_SENSOR(last_fault)
+  SUB_TEXT_SENSOR(reset_cause)
   SUB_BINARY_SENSOR(brewing)
   SUB_BINARY_SENSOR(ready)
   SUB_BINARY_SENSOR(grounds_full)
   SUB_BINARY_SENSOR(tank_missing)
   SUB_BINARY_SENSOR(water_empty)
   SUB_BINARY_SENSOR(water_above_mark)
-  SUB_BINARY_SENSOR(grounds_alert)
+  SUB_BINARY_SENSOR(container_missing)
   SUB_BINARY_SENSOR(milk_clean)
+  SUB_BINARY_SENSOR(descale_due)
+  SUB_BINARY_SENSOR(filter_due)
+  SUB_BINARY_SENSOR(beans_empty)
+  SUB_BINARY_SENSOR(fault)
+  SUB_BINARY_SENSOR(heater)
+  SUB_BINARY_SENSOR(pump)
+  SUB_BINARY_SENSOR(grinder)
+  SUB_BINARY_SENSOR(brew_unit_motor)
+  SUB_BINARY_SENSOR(boiler_valve)
+  SUB_BINARY_SENSOR(outlet_valve)
   SUB_SELECT(temperature)
   SUB_SELECT(auto_off)
   SUB_SELECT(water_hardness)
@@ -118,7 +145,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void cancel();
   void power_on() { this->send_frame_(PROP_POWER, {0x02, 0x01}); }
   void power_off() { this->send_frame_(PROP_POWER, {0x01, 0x01}); }
-  // Wake a machine in cold standby, otherwise send it to standby.
+  // Turn a machine in any kind of standby on, otherwise turn it off.
   void power_toggle();
 
   // --- Machine settings (values are the select option indexes) ---
@@ -177,7 +204,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
 
  protected:
   // --- TX ---
-  void send_raw_(const std::vector<uint8_t> &frame) { this->write_array(frame.data(), frame.size()); }
+  void send_raw_(const std::vector<uint8_t> &frame);
   void send_frame_(uint16_t prop, const std::vector<uint8_t> &data) { this->send_raw_(build_frame(prop, data)); }
   // Reads are queued and paced: the STM32 drops back-to-back requests.
   void enqueue_(uint16_t prop, const std::vector<uint8_t> &data);
@@ -195,6 +222,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void read_all_favorites_();
   void send_brew_recipe_(uint8_t drink_id);
   void send_keepalive_();
+  // Diagnostics go before the waiting reads, so that they stay regular.
+  void poll_diagnostics_();
 
   // --- Polling ---
   bool idle_for_poll_() const;
@@ -211,14 +240,16 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void on_setting_(const uint8_t *frame, size_t len);
   void on_pin_query_(const uint8_t *frame, size_t len);
   void on_profile_setting_(const uint8_t *frame, size_t len);
-  void on_brew_notify_();
   void on_beanadapt_(const uint8_t *frame, size_t len);
   void on_bean_active_(const uint8_t *frame, size_t len);
   void on_recipe_(const uint8_t *frame, size_t len);
   void on_user_profiles_(const uint8_t *frame, size_t len);
   void on_user_active_(const uint8_t *frame, size_t len);
   void on_favorites_(const uint8_t *frame, size_t len);
-  void on_profile_changed_();
+  void on_busy_();
+  void on_recipe_answer_(const uint8_t *frame, size_t len);
+  void on_diagnostics_(const uint8_t *frame, size_t len);
+  void update_pending_brew_();
   void log_unknown_(const uint8_t *frame, size_t len);
 
   // --- Dynamic selects ---
@@ -240,6 +271,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
 
   std::deque<std::vector<uint8_t>> tx_queue_;
   uint32_t last_tx_ms_{0};
+  std::vector<uint8_t> last_forward_;  // last request for the TFT, sent again if the machine was busy
+  uint8_t busy_retries_{0};
 
   MonitorPacket last_monitor_{};
   uint32_t last_monitor_sig_{0xffffffff};
@@ -249,9 +282,12 @@ class ECAM452 : public Component, public uart::UARTDevice {
   bool brew_seen_dispensing_{false};
   uint8_t pending_brew_id_{0};  // recipe waiting for the machine to wake up
   uint32_t pending_since_ms_{0};
+  uint32_t last_diagnostics_ms_{0};
 
-  uint32_t user_conf_{0x9d};
-  uint32_t pin_{0};  // echoed back on the STM32's PIN query after a WLAN re-enable
+  uint32_t user_conf_{0};
+  bool user_conf_known_{false};  // the other bits, such as the water filter, must not change
+  uint32_t pin_{0};              // echoed back on the STM32's PIN query after a WLAN re-enable
+  bool pin_known_{false};
   uint32_t last_pin_reply_ms_{0};
 
   struct UserSlot {

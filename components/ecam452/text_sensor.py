@@ -31,6 +31,15 @@ TYPES = {
         icon="mdi:wifi",
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     ),
+    # The present fault of the power board, else the last one.
+    "last_fault": text_sensor.text_sensor_schema(
+        icon="mdi:alert-circle-outline",
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+    ),
+    "reset_cause": text_sensor.text_sensor_schema(
+        icon="mdi:restart",
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+    ),
 }
 
 CONFIG_SCHEMA = ECAM452_BASE_SCHEMA.extend(

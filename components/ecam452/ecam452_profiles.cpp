@@ -72,11 +72,13 @@ void publish_select_index(select::Select *sel, size_t index) {
 
 void ECAM452::write_recipe(uint8_t drink_id, uint16_t volume_ml, uint8_t intensity) {
   this->send_frame_(PROP_RECIPE, {drink_id, 0x00, RECIPE_TAG_VOLUME, (uint8_t) (volume_ml >> 8), (uint8_t) volume_ml,
-                                  0x1b, 0x01, RECIPE_TAG_INTENSITY, intensity, 0x27, 0x00, 0x05});
+                                  0x1b, 0x01, RECIPE_TAG_INTENSITY, intensity, 0x27, 0x00,
+                                  recipe_tail(this->active_user_slot_, RECIPE_SAVE)});
 }
 
 void ECAM452::reset_recipe(uint8_t drink_id) {
-  this->send_frame_(PROP_RECIPE, {drink_id, 0x00, 0x27, 0x00, 0x01, 0x00, 0x28, 0x1b, 0x01, 0x02, 0x03, 0x04});
+  this->send_frame_(PROP_RECIPE, {drink_id, 0x00, 0x27, 0x00, 0x01, 0x00, 0x28, 0x1b, 0x01, 0x02, 0x03,
+                                  recipe_tail(this->active_user_slot_, RECIPE_RESET)});
 }
 
 int ECAM452::selected_recipe_id_() const {
@@ -285,15 +287,6 @@ void ECAM452::on_profile_setting_(const uint8_t *frame, size_t len) {
     this->active_user_slot_ = value + 1;
     this->publish_user_active_(this->active_user_slot_);
   }
-}
-
-// e1 0f: the active profile changed; the data itself is not pushed.
-void ECAM452::on_profile_changed_() {
-  ESP_LOGI(TAG, "Profile changed, re-reading profiles");
-  this->read_user_profiles_();
-  this->read_active_user_();
-  this->read_all_beanadapt_();
-  this->read_all_favorites_();
 }
 
 // ---------------------------------------------------------------------------

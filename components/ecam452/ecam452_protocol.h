@@ -32,11 +32,12 @@ static constexpr uint8_t START_RX = 0xd0;  // STM32 -> ESP
 
 // Prop codes (frame bytes 2-3).
 static constexpr uint16_t PROP_MONITOR = 0x750f;
+static constexpr uint16_t PROP_DIAGNOSTICS = 0x7a0f;
 static constexpr uint16_t PROP_POWER = 0x840f;
 static constexpr uint16_t PROP_SETTING_WRITE = 0x900f;  // also the STM32's PIN query
 static constexpr uint16_t PROP_SETTING_READ = 0x950f;
 static constexpr uint16_t PROP_TELEMETRY = 0xa10f;
-static constexpr uint16_t PROP_PROFILE_CHANGED = 0xe10f;
+static constexpr uint16_t PROP_BUSY = 0xe10f;  // a request for the TFT was not taken, another one waits
 static constexpr uint16_t PROP_RECIPE = 0x83f0;  // brew / cancel / write recipe, ready notify
 static constexpr uint16_t PROP_PROFILE_READ = 0x95f0;
 static constexpr uint16_t PROP_USER_LIST = 0xa4f0;
@@ -62,19 +63,29 @@ static constexpr uint32_t USER_CONF_BEEP = 0x04;
 static constexpr uint32_t USER_CONF_ENERGY_SAVING = 0x10;
 
 // Telemetry addresses (a1 0f).
-static constexpr uint16_t TEL_GROUNDS_COUNT = 0x0028;
+static constexpr uint16_t TEL_GROUNDS_PERCENT = 0x0028;
 static constexpr uint16_t TEL_DESCALE = 0x002a;
-static constexpr uint16_t TEL_ON_TIME = 0x0064;
+static constexpr uint16_t TEL_SCALE = 0x0064;
 static constexpr uint16_t TEL_DESCALE_WATER = 0x0069;
 static constexpr uint16_t TEL_FILTER = 0x006c;
-static constexpr uint16_t TEL_DRINKS_SINCE_DESCALE = 0x0074;
+static constexpr uint16_t TEL_MILK_CLEANINGS = 0x0073;
+static constexpr uint16_t TEL_DRINKS_OVERDUE = 0x0074;
 static constexpr uint16_t TEL_SERIAL = 0x00cd;
 static constexpr uint16_t TEL_COUNT_COFFEE = 0x0bb8;
 static constexpr uint16_t TEL_COUNT_MILK = 0x0bc2;
 static constexpr uint16_t TEL_COUNT_WATER = 0x0bca;
 static constexpr uint16_t TEL_COUNT_TEA = 0x0bd1;
 static constexpr uint16_t TEL_BEVERAGE_WATER = 0x59da;
-static constexpr uint16_t TEL_PUMP = 0xa802;
+static constexpr uint16_t TEL_USER1_CUPS = 0xa802;
+
+// Flow meter pulses: 17 for 8 ml with the pump at full power, 9 for 1 ml with steam. Both are
+// the machine's own table.
+static constexpr float ML_PER_PULSE = 8.0f / 17.0f;
+static constexpr float ML_PER_STEAM_PULSE = 1.0f / 9.0f;
+// The mean for all water, with which the machine shows its total.
+static constexpr float ML_PER_PULSE_TOTAL = 0.4f;
+// Counter at which the grounds container is full (0x0064 word 1, also in 7a 0f).
+static constexpr float GROUNDS_FULL = 562.0f;
 
 // Accessory on the dispensing port (monitor d[0]).
 static constexpr uint8_t ACC_ANY = 0x00;
@@ -105,34 +116,110 @@ struct BrewCmd {
   const char *hex;
 };
 const BrewCmd *find_brew(uint8_t id);
-// The brew frame, or with cancel=true the matching cancel frame.
-std::vector<uint8_t> brew_frame(const BrewCmd &cmd, bool cancel = false);
+// Last byte of a recipe frame: the user profile and what to do with the recipe.
+static constexpr uint8_t RECIPE_RESET = 0;
+static constexpr uint8_t RECIPE_SAVE = 1;
+static constexpr uint8_t RECIPE_PREPARE = 2;
+inline uint8_t recipe_tail(uint8_t user_slot, uint8_t operation) { return (uint8_t) (user_slot << 2 | operation); }
+// The brew frame for a user profile, or with cancel=true the matching cancel frame.
+std::vector<uint8_t> brew_frame(const BrewCmd &cmd, uint8_t user_slot, bool cancel = false);
 // Accessory a drink needs on the port, ACC_ANY if it works with any.
 uint8_t required_accessory(uint8_t id);
 
+// Machine state (monitor d[5], diagnostics byte 4).
+static constexpr uint8_t STATE_STANDBY = 0x00;
+static constexpr uint8_t STATE_TURNING_ON = 0x01;
+static constexpr uint8_t STATE_TURNING_OFF = 0x02;
+static constexpr uint8_t STATE_DESCALING = 0x04;
+static constexpr uint8_t STATE_STEAM = 0x05;
+static constexpr uint8_t STATE_BREW_UNIT_BLOCKED = 0x06;
+static constexpr uint8_t STATE_COFFEE = 0x07;  // also the ready machine
+static constexpr uint8_t STATE_RINSING = 0x08;
+static constexpr uint8_t STATE_MILK = 0x0a;
+static constexpr uint8_t STATE_WATER = 0x0b;
+static constexpr uint8_t STATE_CLEANING_MILK = 0x0c;
+static constexpr uint8_t STATE_FILLING = 0x0e;  // first filling, or a new filter
+static constexpr uint8_t STATE_EMPTYING = 0x0f;
+static constexpr uint8_t STATE_COLD_RINSE = 0x1c;
+static constexpr uint8_t STATE_HOT_RINSE = 0x1d;
+static constexpr uint8_t STATE_BREW_UNIT_MISSING = 0x1e;
+static constexpr uint8_t STATE_BREW_UNIT_CARE = 0x1f;
+static constexpr uint8_t STATE_RESET = 0x32;
+
+// Alarm bits, the four alarm bytes with the first one lowest.
+static constexpr uint32_t ALARM_WATER_EMPTY = 1u << 0;
+static constexpr uint32_t ALARM_GROUNDS_FULL = 1u << 1;
+static constexpr uint32_t ALARM_DESCALE = 1u << 2;
+static constexpr uint32_t ALARM_FILTER = 1u << 3;
+static constexpr uint32_t ALARM_TOO_FINE = 1u << 4;
+static constexpr uint32_t ALARM_BEANS_EMPTY = 1u << 5;
+static constexpr uint32_t ALARM_SERVICE = 1u << 6;
+static constexpr uint32_t ALARM_BOILER = 1u << 7;
+static constexpr uint32_t ALARM_TOO_MUCH_COFFEE = 1u << 8;
+static constexpr uint32_t ALARM_BREW_UNIT = 1u << 9;
+static constexpr uint32_t ALARM_WATER_CIRCUIT = 1u << 12;
+static constexpr uint32_t ALARM_TANK_MISSING = 1u << 13;
+static constexpr uint32_t ALARM_MILK_CLEAN = 1u << 14;
+static constexpr uint32_t ALARM_TANK_NOT_FULL = 1u << 16;  // the usual level, no alarm
+static constexpr uint32_t ALARM_BREW_UNIT_MISSING = 1u << 19;
+static constexpr uint32_t ALARM_NO_COFFEE = 1u << 20;  // a drink waits for beans or ground coffee
+static constexpr uint32_t ALARM_EEPROM = 1u << 29;
+// What needs a repair, not only the user.
+static constexpr uint32_t ALARMS_FAULT = ALARM_SERVICE | ALARM_BOILER | ALARM_BREW_UNIT | ALARM_WATER_CIRCUIT |
+                                         ALARM_BREW_UNIT_MISSING | ALARM_EEPROM;
+// The alarms in words, "OK" for none.
+std::string alarm_text(uint32_t alarms, bool container_missing);
+
 // Monitor packet (75 0f).
 struct MonitorPacket {
-  uint8_t accessory{0}, latte_mode{0}, op_type{0}, sub_state{0}, progress{0};
-  bool grounds_alert{false}, tank_missing{false}, water_warning{false};
-  bool water_above_mark{false}, water_empty{false}, grounds_full{false};
-  bool milk_clean_required{false}, water_below_mark{false};
+  uint8_t accessory{0}, op_type{0}, sub_state{0}, progress{0};
+  uint32_t alarms{0};
+  bool container_missing{false}, tank_missing{false}, water_above_mark{false};
 
-  // Cold / auto-off standby: the machine must heat up (~12 s) before it can brew.
-  bool is_cold_standby() const { return op_type == 0x00 && sub_state == 0x02 && progress == 100; }
-  // Heated and at the drink menu; indistinguishable from "ready to brew".
-  bool is_warm_idle() const { return op_type == 0x07 && sub_state == 0x00 && progress == 0; }
-  bool is_ready_to_brew() const { return is_warm_idle() && !tank_missing && !water_empty; }
-  bool is_brewing() const { return op_type == 0x07 && progress > 0; }
-  bool is_milk_brewing() const { return op_type == 0x0a; }
-  bool is_water_disp() const { return op_type == 0x0b; }
-  bool is_heating() const { return op_type == 0x01; }
-  bool is_rinsing() const { return op_type == 0x09; }
-  bool is_cleaning() const { return accessory == ACC_HOT_MILK_CLEANING || accessory == ACC_COLD_MILK_CLEANING; }
-  bool is_dispensing() const { return is_brewing() || is_milk_brewing() || is_water_disp(); }
+  bool has(uint32_t alarm) const { return (this->alarms & alarm) != 0; }
+  bool water_empty() const { return this->has(ALARM_WATER_EMPTY); }
+  bool grounds_full() const { return this->has(ALARM_GROUNDS_FULL); }
+  bool milk_clean_required() const { return this->has(ALARM_MILK_CLEAN); }
+  // Every kind of standby: just turned off, dozing, or with the tank taken out.
+  bool is_standby() const { return this->op_type == STATE_STANDBY; }
+  // Heated and at the drink menu.
+  bool is_idle() const { return this->op_type == STATE_COFFEE && this->sub_state == 0 && this->progress == 0; }
+  bool is_ready_to_brew() const { return this->is_idle() && !this->tank_missing && !this->water_empty(); }
+  bool is_brewing() const { return this->op_type == STATE_COFFEE && !this->is_idle(); }
+  bool is_dispensing() const {
+    return this->is_brewing() || this->op_type == STATE_MILK || this->op_type == STATE_WATER ||
+           this->op_type == STATE_STEAM || this->op_type == STATE_COLD_RINSE || this->op_type == STATE_HOT_RINSE;
+  }
 };
 MonitorPacket parse_monitor(const uint8_t *frame, size_t len);
 const char *state_name(const MonitorPacket &p);
 const char *accessory_name(uint8_t accessory);
+
+// Diagnostics packet (7a 0f).
+struct DiagnosticsPacket {
+  // Loads that are on.
+  bool motor_up, motor_home, heater, pump, grinder, valve_boiler, valve_outlet, auxiliary;
+  uint8_t fault;            // code, 0 = none; the last one while there is none
+  uint16_t grounds;         // tenths of the grounds counter times 10
+  uint16_t voltage;         // V
+  uint16_t position;        // brew unit, encoder edges above home
+  uint16_t volume;          // ml of the current or last pump job
+  uint16_t water_left;      // ml above the low mark of the tank
+  float flow;               // ml/s while the boiler heats the water
+  uint8_t reset_cause;      // bits as in reset_text()
+  uint8_t boiler, target;   // degrees C, target 0 = none
+  uint8_t heater_level;     // tenths of the full power
+  uint8_t frequency;        // Hz, 0 = no mains
+  uint8_t puck, puck_wanted;  // thickness in encoder edges
+  uint16_t until_off;       // s, 0 in standby
+
+  // Power of the heater in W, from the voltage and the resistance the machine calculates with.
+  float heater_power() const { return this->heater_level * 0.1f * this->voltage * this->voltage / 37.786f; }
+};
+// False for a frame that is too short.
+bool parse_diagnostics(const uint8_t *frame, size_t len, DiagnosticsPacket &out);
+std::string fault_text(uint8_t code);
+std::string reset_text(uint8_t cause);
 
 // Profile names are stored as zero-padded UTF-16BE (BMP only).
 std::string utf16be_decode(const uint8_t *p, size_t bytes);

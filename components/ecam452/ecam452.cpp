@@ -38,7 +38,10 @@ static constexpr uint32_t MONITOR_INTERVAL_MS = 2130;
 static constexpr uint32_t SETTINGS_INTERVAL_MS = 15000;
 static constexpr uint32_t TELEMETRY_INTERVAL_MS = 30000;
 static constexpr uint32_t PROFILES_INTERVAL_MS = 15 * 60 * 1000;
-static constexpr uint32_t BREW_PREP_FALLBACK_MS = 12000;  // standby wake -> recipe, if no ready notify
+static constexpr uint32_t DIAGNOSTICS_ACTIVE_MS = 1000;  // while a program runs
+static constexpr uint32_t DIAGNOSTICS_IDLE_MS = 5000;
+static constexpr uint32_t WAKE_TIMEOUT_MS = 120000;       // standby -> ready, with heating and rinse
+static constexpr uint8_t BUSY_RETRIES_MAX = 5;
 static constexpr uint32_t TX_PACE_MS = 100;               // min gap between queued reads
 static constexpr uint32_t WLAN_OFF_HOLD_MS = 3000;        // keep a short EN-Pin pulse visible
 static constexpr uint32_t PIN_REPLY_MIN_GAP_MS = 1000;
@@ -53,12 +56,13 @@ static constexpr uint8_t KA_ONE_BAR = 0x34;
 static constexpr uint8_t KA_NO_WIFI = 0x35;
 static constexpr uint8_t KA_WLAN_OFF_ACK = 0x06;  // the STM32 hangs if a WLAN-off is not acknowledged
 
-// Fill levels at which the machine asked for the grounds bin to be emptied.
-static constexpr float GROUNDS_COUNT_FULL = 105.0f;        // 0x0028, ~7-8 per brew
-static constexpr float GROUNDS_BIN_COUNTER_FULL = 452.0f;  // 0x0064 word 1, ~45-50 per brew
-
 static void publish(sensor::Sensor *s, float value) {
   if (s != nullptr)
+    s->publish_state(value);
+}
+// For values that are read often: only changes are published.
+static void publish_change(sensor::Sensor *s, float value) {
+  if (s != nullptr && (!s->has_state() || s->get_raw_state() != value))
     s->publish_state(value);
 }
 static void publish(binary_sensor::BinarySensor *s, bool value) {
@@ -66,10 +70,11 @@ static void publish(binary_sensor::BinarySensor *s, bool value) {
     s->publish_state(value);
 }
 static void publish(text_sensor::TextSensor *s, const std::string &value) {
-  if (s != nullptr)
+  if (s != nullptr && (!s->has_state() || s->state != value))
     s->publish_state(value);
 }
 static float percent_of(uint32_t value, float full) { return std::min(100.0f, value * 100.0f / full); }
+static uint16_t prop_of(const std::vector<uint8_t> &frame) { return frame.size() < 4 ? 0 : be16(frame.data() + 2); }
 
 // Whether Home Assistant is connected; assumed true without the API.
 static bool ha_connected() {
@@ -124,9 +129,10 @@ void ECAM452::loop() {
   this->read_uart_();
   this->update_wlan_pin_();
 
-  // Fallback for a standby wake whose "ready" notify never arrived.
-  if (this->pending_brew_id_ != 0 && millis() - this->pending_since_ms_ >= BREW_PREP_FALLBACK_MS)
-    this->on_brew_notify_();
+  const uint32_t interval = this->last_monitor_.is_standby() || this->last_monitor_.is_idle() ? DIAGNOSTICS_IDLE_MS
+                                                                                             : DIAGNOSTICS_ACTIVE_MS;
+  if (millis() - this->last_diagnostics_ms_ >= interval)
+    this->poll_diagnostics_();
 
   if (!this->tx_queue_.empty() && millis() - this->last_tx_ms_ >= TX_PACE_MS) {
     this->send_raw_(this->tx_queue_.front());
@@ -185,6 +191,42 @@ void ECAM452::set_wlan_disabled(bool disabled) {
 // TX
 // ---------------------------------------------------------------------------
 
+void ECAM452::send_raw_(const std::vector<uint8_t> &frame) {
+  const uint16_t prop = prop_of(frame);
+  // xx f0 goes to the TFT, one request at a time. The machine refuses the next one with e1 0f.
+  // The keep-alive is never answered.
+  if ((prop & 0xff) == 0xf0 && prop != PROP_KEEPALIVE) {
+    if (frame != this->last_forward_)
+      this->busy_retries_ = 0;
+    this->last_forward_ = frame;
+  }
+  this->write_array(frame.data(), frame.size());
+}
+
+// e1 0f: the machine still waits for the TFT's answer to an earlier request and dropped this one.
+void ECAM452::on_busy_() {
+  if (this->last_forward_.empty())
+    return;
+  if (this->busy_retries_ >= BUSY_RETRIES_MAX) {
+    ESP_LOGW(TAG, "Machine busy, giving up on %04x", prop_of(this->last_forward_));
+    this->busy_retries_ = 0;
+    this->last_forward_.clear();
+    return;
+  }
+  this->busy_retries_++;
+  this->tx_queue_.push_front(this->last_forward_);
+  this->last_tx_ms_ = millis();
+}
+
+void ECAM452::poll_diagnostics_() {
+  this->last_diagnostics_ms_ = millis();
+  for (const auto &frame : this->tx_queue_) {
+    if (prop_of(frame) == PROP_DIAGNOSTICS)
+      return;
+  }
+  this->tx_queue_.push_front(build_frame(PROP_DIAGNOSTICS, {}));
+}
+
 void ECAM452::enqueue_(uint16_t prop, const std::vector<uint8_t> &data) {
   if (this->tx_queue_.size() >= TX_QUEUE_MAX) {
     ESP_LOGW(TAG, "TX queue full, dropping %04x", prop);
@@ -199,6 +241,11 @@ void ECAM452::write_setting_(uint16_t addr, uint32_t value) {
 }
 
 void ECAM452::set_user_conf_bit_(uint32_t bit, bool on) {
+  if (!this->user_conf_known_) {
+    ESP_LOGW(TAG, "Setting not changed: the machine has not reported its settings yet");
+    this->read_setting(ADDR_USER_CONF);
+    return;
+  }
   if (on) {
     this->user_conf_ |= bit;
   } else {
@@ -209,6 +256,7 @@ void ECAM452::set_user_conf_bit_(uint32_t bit, bool on) {
 
 void ECAM452::set_pin(uint32_t pin) {
   this->pin_ = pin;
+  this->pin_known_ = true;
   this->write_setting_(ADDR_PIN, pin);
   this->read_setting(ADDR_PIN);
 }
@@ -252,11 +300,12 @@ void ECAM452::brew(uint8_t drink_id) {
   }
   // Refuse up front what the STM32 would reject anyway.
   const MonitorPacket &m = this->last_monitor_;
-  if (m.tank_missing || m.water_empty || m.grounds_full) {
+  if (m.tank_missing || m.container_missing || m.water_empty() || m.grounds_full()) {
     ESP_LOGW(TAG, "Brew 0x%02x blocked: %s", drink_id,
-             m.tank_missing  ? "water tank missing"
-             : m.water_empty ? "water empty"
-                             : "grounds container full");
+             m.tank_missing        ? "water tank missing"
+             : m.container_missing ? "grounds container missing"
+             : m.water_empty()     ? "water empty"
+                                   : "grounds container full");
     return;
   }
   const uint8_t accessory = required_accessory(drink_id);
@@ -265,25 +314,28 @@ void ECAM452::brew(uint8_t drink_id) {
              accessory_name(m.accessory));
     return;
   }
-  if (accessory == ACC_HOT_MILK && m.milk_clean_required) {
+  if (accessory == ACC_HOT_MILK && m.milk_clean_required()) {
     ESP_LOGW(TAG, "Brew 0x%02x blocked: milk carafe needs cleaning", drink_id);
     return;
   }
 
+  const bool standby = m.is_standby();
+  if (!m.is_ready_to_brew() && !standby && m.op_type != STATE_TURNING_ON) {
+    ESP_LOGW(TAG, "Brew 0x%02x blocked: the machine is busy (%s)", drink_id, state_name(m));
+    return;
+  }
   this->active_brew_id_ = drink_id;
   this->brew_seen_dispensing_ = false;
   this->pending_brew_id_ = 0;
   if (m.is_ready_to_brew()) {
-    // The 84 0f trigger would start the default drink, which the recipe cannot override,
-    // so a warm machine gets the recipe only.
     ESP_LOGI(TAG, "Brew 0x%02x: ready, sending recipe", drink_id);
     this->send_brew_recipe_(drink_id);
     return;
   }
-  // Wake the machine; the recipe follows on its ready notify (83 f0) or after the fallback.
-  ESP_LOGI(TAG, "Brew 0x%02x: not ready (op=%02x sub=%02x prog=%u), waking first", drink_id, m.op_type, m.sub_state,
-           m.progress);
-  this->send_frame_(PROP_POWER, {0x03, 0x02});
+  // The recipe follows as soon as the machine is ready.
+  ESP_LOGI(TAG, "Brew 0x%02x: waiting for the machine (%s)", drink_id, state_name(m));
+  if (standby)
+    this->power_on();
   this->pending_brew_id_ = drink_id;
   this->pending_since_ms_ = millis();
 }
@@ -296,13 +348,13 @@ void ECAM452::cancel() {
     ESP_LOGW(TAG, "Cancel: no brew started from here");
     return;
   }
-  this->send_raw_(brew_frame(*cmd, true));
+  this->send_raw_(brew_frame(*cmd, this->active_user_slot_, true));
   this->active_brew_id_ = 0;
   this->brew_seen_dispensing_ = false;
 }
 
 void ECAM452::power_toggle() {
-  if (this->last_monitor_.is_cold_standby()) {
+  if (this->last_monitor_.is_standby()) {
     this->power_on();
   } else {
     this->power_off();
@@ -311,16 +363,21 @@ void ECAM452::power_toggle() {
 
 void ECAM452::send_brew_recipe_(uint8_t drink_id) {
   if (const BrewCmd *cmd = find_brew(drink_id))
-    this->send_raw_(brew_frame(*cmd));
+    this->send_raw_(brew_frame(*cmd, this->active_user_slot_));
 }
 
-// Spontaneous 83 f0 = ready for the recipe after a standby wake (also the recipe ACK, by
-// which time nothing is pending).
-void ECAM452::on_brew_notify_() {
+// Send the recipe that waits for the machine once it is ready.
+void ECAM452::update_pending_brew_() {
   if (this->pending_brew_id_ == 0)
     return;
-  this->send_brew_recipe_(this->pending_brew_id_);
-  this->pending_brew_id_ = 0;
+  if (this->last_monitor_.is_ready_to_brew()) {
+    this->send_brew_recipe_(this->pending_brew_id_);
+    this->pending_brew_id_ = 0;
+  } else if (millis() - this->pending_since_ms_ >= WAKE_TIMEOUT_MS) {
+    ESP_LOGW(TAG, "Brew 0x%02x given up: the machine did not get ready", this->pending_brew_id_);
+    this->pending_brew_id_ = 0;
+    this->active_brew_id_ = 0;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -337,15 +394,15 @@ void ECAM452::poll_telemetry_() {
   this->read_telemetry_(TEL_DESCALE, 2);
   this->read_telemetry_(TEL_FILTER, 2);
   this->read_telemetry_(TEL_DESCALE_WATER, 2);
-  this->read_telemetry_(TEL_ON_TIME, 2);
+  this->read_telemetry_(TEL_SCALE, 2);
   this->read_telemetry_(TEL_COUNT_COFFEE, 10);
   this->read_telemetry_(TEL_COUNT_MILK, 7);
   this->read_telemetry_(TEL_COUNT_WATER, 2);
   this->read_telemetry_(TEL_COUNT_TEA, 1);
-  this->read_telemetry_(TEL_PUMP, 3);
+  this->read_telemetry_(TEL_USER1_CUPS, 1);
   this->read_telemetry_(TEL_BEVERAGE_WATER, 8);
-  this->read_telemetry_(TEL_GROUNDS_COUNT, 1);
-  this->read_telemetry_(TEL_DRINKS_SINCE_DESCALE, 1);
+  this->read_telemetry_(TEL_GROUNDS_PERCENT, 1);
+  this->read_telemetry_(TEL_MILK_CLEANINGS, 2);
   this->read_telemetry_(TEL_SERIAL, 5);
 }
 
@@ -392,8 +449,11 @@ void ECAM452::dispatch_(const uint8_t *frame, size_t len) {
     case PROP_PROFILE_READ:
       this->on_profile_setting_(frame, len);
       break;
+    case PROP_DIAGNOSTICS:
+      this->on_diagnostics_(frame, len);
+      break;
     case PROP_RECIPE:
-      this->on_brew_notify_();
+      this->on_recipe_answer_(frame, len);
       break;
     case PROP_BEAN_READ:
       this->on_beanadapt_(frame, len);
@@ -413,8 +473,8 @@ void ECAM452::dispatch_(const uint8_t *frame, size_t len) {
     case PROP_FAVORITES:
       this->on_favorites_(frame, len);
       break;
-    case PROP_PROFILE_CHANGED:
-      this->on_profile_changed_();
+    case PROP_BUSY:
+      this->on_busy_();
       break;
     default:
       this->log_unknown_(frame, len);
@@ -450,9 +510,11 @@ void ECAM452::on_monitor_(const uint8_t *frame, size_t len) {
   const uint32_t sig = encode_uint32(p.accessory, p.op_type, p.sub_state, p.progress);
   if (sig != this->last_monitor_sig_) {
     this->last_monitor_sig_ = sig;
-    ESP_LOGD(TAG, "Monitor acc=%02x op=%02x sub=%02x prog=%u ready=%d cold_standby=%d", p.accessory, p.op_type,
-             p.sub_state, p.progress, p.is_ready_to_brew(), p.is_cold_standby());
+    ESP_LOGD(TAG, "Monitor acc=%02x op=%02x sub=%02x prog=%u ready=%d alarms=%08x", p.accessory, p.op_type,
+             p.sub_state, p.progress, p.is_ready_to_brew(), (unsigned) p.alarms);
   }
+
+  this->update_pending_brew_();
 
   // Forget the cancel target once its brew has dispensed and finished.
   const bool dispensing = p.is_dispensing();
@@ -472,37 +534,62 @@ void ECAM452::on_monitor_(const uint8_t *frame, size_t len) {
   publish(this->brewing_binary_sensor_, dispensing);
   publish(this->ready_binary_sensor_, p.is_ready_to_brew());
   publish(this->tank_missing_binary_sensor_, p.tank_missing);
-  publish(this->water_empty_binary_sensor_, p.water_empty);
+  publish(this->container_missing_binary_sensor_, p.container_missing);
+  publish(this->water_empty_binary_sensor_, p.water_empty());
   publish(this->water_above_mark_binary_sensor_, p.water_above_mark);
-  publish(this->grounds_alert_binary_sensor_, p.grounds_alert);
-  publish(this->grounds_full_binary_sensor_, p.grounds_full);
-  publish(this->milk_clean_binary_sensor_, p.milk_clean_required);
-
-  if (this->warnings_text_sensor_ != nullptr) {
-    std::string warnings;
-    auto add = [&warnings](const char *w) {
-      if (!warnings.empty())
-        warnings += ", ";
-      warnings += w;
-    };
-    if (p.tank_missing)
-      add("Water tank missing");
-    if (p.water_empty)
-      add("Water empty");
-    if (p.grounds_full)
-      add("Grounds container full");
-    if (p.milk_clean_required)
-      add("Clean milk carafe");
-    this->warnings_text_sensor_->publish_state(warnings.empty() ? "OK" : warnings);
-  }
+  publish(this->grounds_full_binary_sensor_, p.grounds_full());
+  publish(this->milk_clean_binary_sensor_, p.milk_clean_required());
+  publish(this->descale_due_binary_sensor_, p.has(ALARM_DESCALE));
+  publish(this->filter_due_binary_sensor_, p.has(ALARM_FILTER));
+  publish(this->beans_empty_binary_sensor_, p.has(ALARM_BEANS_EMPTY | ALARM_NO_COFFEE));
+  publish(this->fault_binary_sensor_, p.has(ALARMS_FAULT));
+  publish(this->warnings_text_sensor_, alarm_text(p.alarms, p.container_missing));
 
   if (this->water_level_text_sensor_ != nullptr) {
     const char *level = p.tank_missing       ? "Tank missing"
-                        : p.water_empty      ? "Empty"
+                        : p.water_empty()    ? "Empty"
                         : p.water_above_mark ? "Above level 1"
                                              : "Below level 1";
-    this->water_level_text_sensor_->publish_state(level);
+    publish(this->water_level_text_sensor_, level);
   }
+}
+
+// 83 f0: d0 07 83 f0 [01] [code] [crc 2]. Code 0 = accepted, 5 = too little water for the drink.
+void ECAM452::on_recipe_answer_(const uint8_t *frame, size_t len) {
+  if (len < 8 || frame[4] != 0x01 || frame[5] == 0x00)
+    return;
+  ESP_LOGW(TAG, "Drink refused by the machine, code %02x%s", frame[5],
+           frame[5] == 0x05 ? " (too little water)" : "");
+  this->active_brew_id_ = 0;
+}
+
+// 7a 0f, answered by the power board itself, also in standby.
+void ECAM452::on_diagnostics_(const uint8_t *frame, size_t len) {
+  DiagnosticsPacket p;
+  if (!parse_diagnostics(frame, len, p))
+    return;
+  publish_change(this->boiler_temperature_sensor_, p.boiler);
+  publish_change(this->boiler_target_sensor_, p.target);
+  publish_change(this->heater_level_sensor_, p.heater_level * 10);
+  publish_change(this->heater_power_sensor_, std::round(p.heater_power()));
+  publish_change(this->mains_voltage_sensor_, p.voltage);
+  publish_change(this->mains_frequency_sensor_, p.frequency);
+  publish_change(this->brew_unit_position_sensor_, p.position);
+  publish_change(this->water_flow_sensor_, p.flow);
+  publish_change(this->dispensed_water_sensor_, p.volume);
+  publish_change(this->water_left_sensor_, p.water_left);
+  publish_change(this->puck_thickness_sensor_, p.puck);
+  publish_change(this->puck_thickness_wanted_sensor_, p.puck_wanted);
+  // In minutes, so that it does not change with every packet.
+  publish_change(this->until_off_sensor_, std::ceil(p.until_off / 60.0f));
+  publish(this->heater_binary_sensor_, p.heater);
+  publish(this->pump_binary_sensor_, p.pump);
+  publish(this->grinder_binary_sensor_, p.grinder);
+  publish(this->brew_unit_motor_binary_sensor_, p.motor_up || p.motor_home);
+  publish(this->boiler_valve_binary_sensor_, p.valve_boiler);
+  publish(this->outlet_valve_binary_sensor_, p.valve_outlet);
+  publish(this->last_fault_text_sensor_, fault_text(p.fault));
+  publish(this->reset_cause_text_sensor_, reset_text(p.reset_cause));
 }
 
 // a1 0f: d0 [len] a1 0f [addr 2] [uint32 BE words] [crc 2]
@@ -519,32 +606,33 @@ void ECAM452::on_telemetry_(const uint8_t *frame, size_t len) {
     case TEL_DESCALE:  // word 1 is not a reliable hardness reading
       publish(this->descale_level_sensor_, word(0));
       break;
-    case TEL_GROUNDS_COUNT:  // grinder activations, reset when the bin is emptied
-      publish(this->grounds_level_sensor_, percent_of(word(0), GROUNDS_COUNT_FULL));
+    case TEL_GROUNDS_PERCENT:
+      publish(this->grounds_level_sensor_, word(0));
       break;
     case TEL_FILTER:
       publish(this->filter_replacements_sensor_, word(0));
-      // ml through the current filter; for the 100 l cartridge litres equal the fill %.
+      // The machine wants a new filter after 100000 pulses.
       publish(this->filter_level_sensor_, std::min(100.0f, word(1) / 1000.0f));
       break;
     case TEL_DESCALE_WATER:
       publish(this->descale_cycles_sensor_, word(0));
-      publish(this->total_water_sensor_, word(1) / 2000.0f);  // half-millilitres -> litres
+      publish(this->total_water_sensor_, word(1) * ML_PER_PULSE_TOTAL / 1000.0f);  // litres
       break;
-    case TEL_ON_TIME:
-      publish(this->on_time_sensor_, word(0) / 3600.0f);  // seconds -> hours
-      publish(this->grounds_bin_level_sensor_, percent_of(word(1), GROUNDS_BIN_COUNTER_FULL));
+    case TEL_SCALE:  // word 0 is the limescale counter, shown in % by TEL_DESCALE
+      publish(this->grounds_bin_level_sensor_, percent_of(word(1), GROUNDS_FULL));
       break;
-    case TEL_DRINKS_SINCE_DESCALE:
-      publish(this->drinks_since_descale_sensor_, word(0));
+    case TEL_MILK_CLEANINGS:  // followed by TEL_DRINKS_OVERDUE
+      publish(this->milk_cleanings_sensor_, word(0));
+      publish(this->drinks_overdue_sensor_, word(1));
       break;
     case TEL_BEVERAGE_WATER:
-      publish(this->beverage_water_sensor_, word(2));
-      publish(this->b2c_coffee_water_sensor_, word(3));
-      publish(this->milk_frothing_time_sensor_, word(4));
+      publish(this->black_coffee_water_sensor_, std::round(word(2) * ML_PER_PULSE));
+      publish(this->milk_coffee_water_sensor_, std::round(word(3) * ML_PER_PULSE));
+      publish(this->steam_water_sensor_, std::round(word(4) * ML_PER_STEAM_PULSE));
       break;
     case TEL_COUNT_COFFEE:
-      publish(this->total_espresso_sensor_, word(4));
+      publish(this->total_black_coffee_sensor_, word(4));
+      publish(this->total_espresso_sensor_, word(5));
       publish(this->total_coffee_sensor_, word(6));
       break;
     case TEL_COUNT_MILK:
@@ -557,8 +645,8 @@ void ECAM452::on_telemetry_(const uint8_t *frame, size_t len) {
     case TEL_COUNT_TEA:
       publish(this->total_tea_sensor_, word(0));
       break;
-    case TEL_PUMP:
-      publish(this->pump_operations_sensor_, word(0));
+    case TEL_USER1_CUPS:
+      publish(this->cups_user_1_sensor_, word(0));
       break;
     case TEL_SERIAL:  // 19 ASCII bytes, mostly from the machine's boot push
       if (data_len >= 19) {
@@ -590,6 +678,7 @@ void ECAM452::on_setting_(const uint8_t *frame, size_t len) {
       break;
     case ADDR_USER_CONF:
       this->user_conf_ = value;
+      this->user_conf_known_ = true;
       if (this->energy_saving_switch_ != nullptr)
         this->energy_saving_switch_->publish_state(value & USER_CONF_ENERGY_SAVING);
       if (this->beep_switch_ != nullptr)
@@ -597,6 +686,7 @@ void ECAM452::on_setting_(const uint8_t *frame, size_t len) {
       break;
     case ADDR_PIN:
       this->pin_ = value;
+      this->pin_known_ = true;
       break;
   }
 }
@@ -604,7 +694,8 @@ void ECAM452::on_setting_(const uint8_t *frame, size_t len) {
 // On WLAN re-enable the STM32 asks for the PIN (90 0f 00 d2) and hangs until it is echoed.
 // Rate-limited so it cannot loop with our own PIN writes.
 void ECAM452::on_pin_query_(const uint8_t *frame, size_t len) {
-  if (len < 8 || be16(frame + 4) != ADDR_PIN || millis() - this->last_pin_reply_ms_ <= PIN_REPLY_MIN_GAP_MS)
+  // An unread PIN is not echoed, it would set the PIN to 0.
+  if (len < 8 || !this->pin_known_ || be16(frame + 4) != ADDR_PIN || millis() - this->last_pin_reply_ms_ <= PIN_REPLY_MIN_GAP_MS)
     return;
   this->last_pin_reply_ms_ = millis();
   ESP_LOGI(TAG, "STM32 PIN query, echoing the stored PIN");

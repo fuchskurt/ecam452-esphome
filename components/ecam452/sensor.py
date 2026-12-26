@@ -3,13 +3,22 @@ import esphome.config_validation as cv
 from esphome.components import sensor
 from esphome.const import (
     DEVICE_CLASS_DURATION,
+    DEVICE_CLASS_FREQUENCY,
+    DEVICE_CLASS_POWER,
+    DEVICE_CLASS_TEMPERATURE,
+    DEVICE_CLASS_VOLTAGE,
+    DEVICE_CLASS_VOLUME_STORAGE,
     DEVICE_CLASS_WATER,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
-    UNIT_HOUR,
+    UNIT_CELSIUS,
+    UNIT_HERTZ,
     UNIT_LITRE,
+    UNIT_MINUTE,
     UNIT_PERCENT,
+    UNIT_VOLT,
+    UNIT_WATT,
 )
 
 from . import CONF_ECAM452_ID, ECAM452_BASE_SCHEMA
@@ -37,6 +46,16 @@ def _counter(icon, accuracy_decimals=0, **kwargs):
     )
 
 
+def _measured(icon, accuracy_decimals=0, **kwargs):
+    return sensor.sensor_schema(
+        accuracy_decimals=accuracy_decimals,
+        state_class=STATE_CLASS_MEASUREMENT,
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+        icon=icon,
+        **kwargs,
+    )
+
+
 # Config key -> schema; the key also names the hub setter (set_<key>_sensor).
 TYPES = {
     "brew_progress": _percent("mdi:coffee-maker"),
@@ -53,13 +72,10 @@ TYPES = {
         unit_of_measurement=UNIT_LITRE,
         device_class=DEVICE_CLASS_WATER,
     ),
-    "on_time": _counter(
-        "mdi:timer",
-        accuracy_decimals=1,
-        unit_of_measurement=UNIT_HOUR,
-        device_class=DEVICE_CLASS_DURATION,
-    ),
-    "pump_operations": _counter("mdi:pump"),
+    # Cups with the first user profile.
+    "cups_user_1": _counter("mdi:account"),
+    # Coffees without milk of every kind, espresso and coffee included.
+    "total_black_coffee": _counter("mdi:coffee"),
     "total_coffee": _counter("mdi:coffee"),
     "total_espresso": _counter("mdi:coffee-outline"),
     "total_latte": _counter("mdi:coffee"),
@@ -67,16 +83,68 @@ TYPES = {
     "total_hot_water": _counter("mdi:water-boiler"),
     "total_tea": _counter("mdi:tea"),
     "descale_cycles": _counter("mdi:water-boiler-alert"),
-    "drinks_since_descale": _counter("mdi:counter"),
-    "beverage_water": _counter("mdi:cup-water", unit_of_measurement=UNIT_MILLILITRE),
-    "b2c_coffee_water": _counter("mdi:coffee", unit_of_measurement=UNIT_MILLILITRE),
-    # Raw value, the unit is unconfirmed.
-    "milk_frothing_time": _counter("mdi:cup"),
+    # Drinks since the descaling became due.
+    "drinks_overdue": _counter("mdi:counter"),
+    "milk_cleanings": _counter("mdi:spray-bottle"),
+    "black_coffee_water": _counter(
+        "mdi:cup-water", unit_of_measurement=UNIT_MILLILITRE
+    ),
+    "milk_coffee_water": _counter("mdi:coffee", unit_of_measurement=UNIT_MILLILITRE),
+    # Water that was turned into steam for milk.
+    "steam_water": _counter("mdi:kettle-steam", unit_of_measurement=UNIT_MILLILITRE),
     # Recommended grinder dial from the BeanAdapt wizard.
     "bean_dial": sensor.sensor_schema(
         accuracy_decimals=0,
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         icon="mdi:cog",
+    ),
+    # Diagnostics packet
+    "boiler_temperature": _measured(
+        "mdi:thermometer",
+        unit_of_measurement=UNIT_CELSIUS,
+        device_class=DEVICE_CLASS_TEMPERATURE,
+    ),
+    # 0 while the boiler is off.
+    "boiler_target": _measured(
+        "mdi:thermometer-check",
+        unit_of_measurement=UNIT_CELSIUS,
+        device_class=DEVICE_CLASS_TEMPERATURE,
+    ),
+    "heater_level": _measured("mdi:fire", unit_of_measurement=UNIT_PERCENT),
+    # Calculated from level and mains voltage.
+    "heater_power": _measured(
+        "mdi:flash", unit_of_measurement=UNIT_WATT, device_class=DEVICE_CLASS_POWER
+    ),
+    "mains_voltage": _measured(
+        "mdi:sine-wave",
+        unit_of_measurement=UNIT_VOLT,
+        device_class=DEVICE_CLASS_VOLTAGE,
+    ),
+    "mains_frequency": _measured(
+        "mdi:sine-wave",
+        unit_of_measurement=UNIT_HERTZ,
+        device_class=DEVICE_CLASS_FREQUENCY,
+    ),
+    # Encoder edges above home.
+    "brew_unit_position": _measured("mdi:arrow-up-down"),
+    # Only known while the boiler heats the water.
+    "water_flow": _measured(
+        "mdi:waves-arrow-right", accuracy_decimals=1, unit_of_measurement="mL/s"
+    ),
+    "dispensed_water": _measured("mdi:cup-water", unit_of_measurement=UNIT_MILLILITRE),
+    # Above the low mark.
+    "water_left": _measured(
+        "mdi:water",
+        unit_of_measurement=UNIT_MILLILITRE,
+        device_class=DEVICE_CLASS_VOLUME_STORAGE,
+    ),
+    # Ground coffee in encoder edges.
+    "puck_thickness": _measured("mdi:coffee-maker"),
+    "puck_thickness_wanted": _measured("mdi:coffee-maker-outline"),
+    "until_off": _measured(
+        "mdi:timer-off",
+        unit_of_measurement=UNIT_MINUTE,
+        device_class=DEVICE_CLASS_DURATION,
     ),
 }
 

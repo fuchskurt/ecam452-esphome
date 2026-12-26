@@ -35,6 +35,26 @@ binary_sensor:
       name: "Ready to Brew"
     grounds_full:
       name: "Grounds Container Full"
+    descale_due:
+      name: "Descaling Due"
+    filter_due:
+      name: "Filter Used Up"
+    beans_empty:
+      name: "Beans Empty"
+    fault:
+      name: "Machine Fault"
+    heater:
+      name: "Heater"
+    pump:
+      name: "Pump"
+    grinder:
+      name: "Grinder"
+    brew_unit_motor:
+      name: "Brew Unit Motor"
+    boiler_valve:
+      name: "Boiler Valve"
+    outlet_valve:
+      name: "Outlet Valve"
 
 sensor:
   - platform: ecam452
@@ -48,10 +68,10 @@ sensor:
       name: "Filter Replacements Total"
     total_water:
       name: "Total Water Pumped"
-    on_time:
-      name: "Machine On Time"
-    pump_operations:
-      name: "Pump Operations Total"
+    cups_user_1:
+      name: "Cups With User Profile 1"
+    total_black_coffee:
+      name: "Total Black Coffees"
     total_coffee:
       name: "Total Coffee Brewed"
     total_espresso:
@@ -66,20 +86,48 @@ sensor:
       name: "Total Tea"
     descale_cycles:
       name: "Descale Cycles Total"
-    drinks_since_descale:
-      name: "Drinks Since Descale"
+    drinks_overdue:
+      name: "Drinks With Descaling Due"
+    milk_cleanings:
+      name: "Milk Cleanings Total"
     grounds_level:
       name: "Grounds Container Level"
     grounds_bin_level:
       name: "Grounds Bin Counter Level"
-    beverage_water:
-      name: "Beverage Water Total"
-    b2c_coffee_water:
-      name: "Bean-to-Cup Coffee Water"
-    milk_frothing_time:
-      name: "Milk Frothing Time"
+    black_coffee_water:
+      name: "Water For Black Coffee"
+    milk_coffee_water:
+      name: "Water For Coffee With Milk"
+    steam_water:
+      name: "Water For Milk Steam"
     bean_dial:
       name: "BeanAdapt: Recommended Grind"
+    boiler_temperature:
+      name: "Boiler Temperature"
+    boiler_target:
+      name: "Boiler Target"
+    heater_level:
+      name: "Heater Level"
+    heater_power:
+      name: "Heater Power"
+    mains_voltage:
+      name: "Mains Voltage"
+    mains_frequency:
+      name: "Mains Frequency"
+    brew_unit_position:
+      name: "Brew Unit Position"
+    water_flow:
+      name: "Water Flow"
+    dispensed_water:
+      name: "Dispensed Water"
+    water_left:
+      name: "Water Left"
+    puck_thickness:
+      name: "Puck Thickness"
+    puck_thickness_wanted:
+      name: "Puck Thickness Wanted"
+    until_off:
+      name: "Time Until Off"
 
   - platform: wifi_signal
     name: "WiFi Signal"
@@ -101,6 +149,10 @@ text_sensor:
       name: "Machine Serial"
     wifi_state:
       name: "WiFi State (TFT)"
+    last_fault:
+      name: "Last Fault"
+    reset_cause:
+      name: "Reset Cause"
 
 select:
   - platform: ecam452
@@ -179,46 +231,46 @@ button:
     entity_category: config
     icon: mdi:delete
 
-  # Carafe
+  # Cold Brew
 
   - platform: ecam452
     drink: cb_cappuccino
-    name: "Carafe: Cappuccino"
+    name: "Cold Brew: Cappuccino"
     icon: mdi:coffee
 
   - platform: ecam452
     drink: cb_coffee
-    name: "Carafe: Coffee"
+    name: "Cold Brew: Coffee"
     icon: mdi:coffee
 
   - platform: ecam452
     drink: cb_coffee_pot
-    name: "Carafe: Coffee Pot"
+    name: "Cold Brew: Coffee Pot"
     icon: mdi:coffee
 
   - platform: ecam452
     drink: cb_coffee_ess
-    name: "Carafe: Espresso"
+    name: "Cold Brew: Espresso"
     icon: mdi:coffee-outline
 
   - platform: ecam452
     drink: cb_latte
-    name: "Carafe: Latte"
+    name: "Cold Brew: Latte"
     icon: mdi:coffee
 
   - platform: ecam452
     drink: cb_capp_mug
-    name: "Carafe: Mug Cappuccino"
+    name: "Cold Brew: Mug Cappuccino"
     icon: mdi:coffee
 
   - platform: ecam452
     drink: cb_mug
-    name: "Carafe: Mug Coffee"
+    name: "Cold Brew: Mug Coffee"
     icon: mdi:coffee
 
   - platform: ecam452
     drink: cb_latte_mug
-    name: "Carafe: Mug Latte"
+    name: "Cold Brew: Mug Latte"
     icon: mdi:coffee
 
   # Coffee
@@ -312,42 +364,42 @@ button:
 
   - platform: ecam452
     drink: mi_americano
-    name: "Cold Milk: MyLatte Iced Americano"
+    name: "Cold Milk: To Go Iced Americano"
     icon: mdi:snowflake
 
   - platform: ecam452
     drink: mi_cafflatt
-    name: "Cold Milk: MyLatte Iced Caffè Latte"
+    name: "Cold Milk: To Go Iced Caffè Latte"
     icon: mdi:snowflake
 
   - platform: ecam452
     drink: mi_capp
-    name: "Cold Milk: MyLatte Iced Cappuccino"
+    name: "Cold Milk: To Go Iced Cappuccino"
     icon: mdi:snowflake
 
   - platform: ecam452
     drink: mi_capp_mix
-    name: "Cold Milk: MyLatte Iced Cappuccino Mix"
+    name: "Cold Milk: To Go Iced Cappuccino Mix"
     icon: mdi:snowflake
 
   - platform: ecam452
     drink: mi_cold_milk
-    name: "Cold Milk: MyLatte Iced Cold Milk"
+    name: "Cold Milk: To Go Iced Cold Milk"
     icon: mdi:snowflake
 
   - platform: ecam452
     drink: mi_flat_white
-    name: "Cold Milk: MyLatte Iced Flat White"
+    name: "Cold Milk: To Go Iced Flat White"
     icon: mdi:snowflake
 
   - platform: ecam452
     drink: mi_latte_macch
-    name: "Cold Milk: MyLatte Iced Latte Macchiato"
+    name: "Cold Milk: To Go Iced Latte Macchiato"
     icon: mdi:snowflake
 
   - platform: ecam452
     drink: mi_over_ice
-    name: "Cold Milk: MyLatte Over Ice"
+    name: "Cold Milk: To Go Over Ice"
     icon: mdi:snowflake
 
   # Hot Milk
@@ -394,37 +446,37 @@ button:
 
   - platform: ecam452
     drink: m_americano
-    name: "Hot Milk: MyLatte Americano"
+    name: "Hot Milk: To Go Americano"
     icon: mdi:coffee-to-go
 
   - platform: ecam452
     drink: m_caffelatte
-    name: "Hot Milk: MyLatte Caffè Latte"
+    name: "Hot Milk: To Go Caffè Latte"
     icon: mdi:coffee
 
   - platform: ecam452
     drink: m_cappuccino
-    name: "Hot Milk: MyLatte Cappuccino"
+    name: "Hot Milk: To Go Cappuccino"
     icon: mdi:coffee
 
   - platform: ecam452
     drink: m_capp_mix
-    name: "Hot Milk: MyLatte Cappuccino Mix"
+    name: "Hot Milk: To Go Cappuccino Mix"
     icon: mdi:coffee
 
   - platform: ecam452
     drink: m_flat_white
-    name: "Hot Milk: MyLatte Flat White"
+    name: "Hot Milk: To Go Flat White"
     icon: mdi:coffee
 
   - platform: ecam452
     drink: m_hot_milk
-    name: "Hot Milk: MyLatte Hot Milk"
+    name: "Hot Milk: To Go Hot Milk"
     icon: mdi:cup
 
   - platform: ecam452
     drink: m_latte_macch
-    name: "Hot Milk: MyLatte Latte Macchiato"
+    name: "Hot Milk: To Go Latte Macchiato"
     icon: mdi:coffee
 
   - platform: ecam452
