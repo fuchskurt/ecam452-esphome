@@ -45,6 +45,7 @@ static constexpr uint16_t PROP_USER_WRITE = 0xa5f0;
 static constexpr uint16_t PROP_RECIPE_READ = 0xa6f0;
 static constexpr uint16_t PROP_USER_ACTIVE = 0xa9f0;
 static constexpr uint16_t PROP_FAVORITES = 0xacf0;
+static constexpr uint16_t PROP_FAVORITES_WRITE = 0xadf0;
 static constexpr uint16_t PROP_BEAN_ACTIVE = 0xb9f0;
 static constexpr uint16_t PROP_BEAN_READ = 0xbaf0;
 static constexpr uint16_t PROP_BEAN_WRITE = 0xbbf0;
@@ -225,7 +226,7 @@ std::string reset_text(uint8_t cause);
 std::string utf16be_decode(const uint8_t *p, size_t bytes);
 void utf16be_encode(std::vector<uint8_t> &out, const std::string &s, size_t bytes);
 
-// BeanAdapt wizard: roast/grinder/taste feedback -> B0 (roast), B1 (temp), B2 (grind) and the
+// BeanAdapt wizard: roast/grinder/taste feedback -> B0 (grind in half steps), B1 (temperature), B2 (aroma) and the
 // recommended grinder dial.
 struct BeanAdaptResult {
   uint8_t b0, b1, b2;
@@ -235,7 +236,9 @@ BeanAdaptResult beanadapt_calc(const std::string &roast, int grinder, const std:
 
 // Value length of a tag in an a6 f0 recipe body, -1 for an unknown tag.
 int recipe_tag_len(uint8_t tag);
-static constexpr uint8_t RECIPE_TAG_VOLUME = 0x01;     // 2 bytes, ml
+static constexpr uint8_t RECIPE_TAG_VOLUME = 0x01;     // 2 bytes, coffee in ml
 static constexpr uint8_t RECIPE_TAG_INTENSITY = 0x02;  // 1 byte, 1-5
+static constexpr uint8_t RECIPE_TAG_WATER = 0x0f;      // 2 bytes, ml
+static constexpr uint8_t RECIPE_TAG_RINSE = 0x27;
 
 }  // namespace esphome::ecam452

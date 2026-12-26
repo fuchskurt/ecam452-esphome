@@ -71,14 +71,13 @@ void publish_select_index(select::Select *sel, size_t index) {
 // ---------------------------------------------------------------------------
 
 void ECAM452::write_recipe(uint8_t drink_id, uint16_t volume_ml, uint8_t intensity) {
-  this->send_frame_(PROP_RECIPE, {drink_id, 0x00, RECIPE_TAG_VOLUME, (uint8_t) (volume_ml >> 8), (uint8_t) volume_ml,
-                                  0x1b, 0x01, RECIPE_TAG_INTENSITY, intensity, 0x27, 0x00,
-                                  recipe_tail(this->active_user_slot_, RECIPE_SAVE)});
+  this->pending_recipe_ = {drink_id, RECIPE_SAVE, intensity, volume_ml};
+  this->read_recipe(this->active_user_slot_, drink_id);
 }
 
 void ECAM452::reset_recipe(uint8_t drink_id) {
-  this->send_frame_(PROP_RECIPE, {drink_id, 0x00, 0x27, 0x00, 0x01, 0x00, 0x28, 0x1b, 0x01, 0x02, 0x03,
-                                  recipe_tail(this->active_user_slot_, RECIPE_RESET)});
+  this->pending_recipe_ = {drink_id, RECIPE_RESET, 0, 0};
+  this->read_recipe(this->active_user_slot_, drink_id);
 }
 
 int ECAM452::selected_recipe_id_() const {
@@ -118,26 +117,65 @@ void ECAM452::write_recipe_from_inputs() {
 }
 
 // a6 f0: d0 [len] a6 f0 [profile] [drink] [TLV body] [crc 2]. Publishes volume and intensity
-// if the drink is the one selected in "Recipe: Drink".
+// if the drink is the one selected in "Recipe: Drink", and sends a waiting change.
 void ECAM452::on_recipe_(const uint8_t *frame, size_t len) {
-  if (len < 8)
+  if (len < 9)
     return;
-  const uint8_t drink = frame[5];
-  const uint8_t *p = frame + 6;
+  const uint8_t profile = frame[4], drink = frame[5];
+  const uint8_t *begin = frame + 6;
   const uint8_t *end = frame + len - 2;
+  bool has_coffee = false, complete = true;
   int volume = -1, intensity = -1;
-  while (p < end) {
+  for (const uint8_t *p = begin; p < end;) {
     const uint8_t tag = *p++;
     const int tag_len = recipe_tag_len(tag);
-    if (tag_len < 0 || p + tag_len > end)
-      break;  // unknown tag, the rest cannot be parsed
+    if (tag_len < 0 || p + tag_len > end) {
+      complete = false;
+      break;
+    }
     if (tag == RECIPE_TAG_VOLUME) {
+      has_coffee = true;
+      volume = be16(p);
+    } else if (tag == RECIPE_TAG_WATER && !has_coffee) {
       volume = be16(p);
     } else if (tag == RECIPE_TAG_INTENSITY) {
       intensity = p[0];
     }
     p += tag_len;
   }
+
+  if (this->pending_recipe_.drink == drink && drink != 0 && profile == this->active_user_slot_) {
+    const auto edit = this->pending_recipe_;
+    this->pending_recipe_ = {};
+    if (!complete) {
+      ESP_LOGW(TAG, "Recipe 0x%02x not changed: the stored one cannot be read", drink);
+      return;
+    }
+    // Everything else stays as it is stored, a milk drink needs its milk and accessory.
+    std::vector<uint8_t> data = {drink, 0x00};
+    for (const uint8_t *p = begin; p < end;) {
+      const uint8_t tag = *p++;
+      const int tag_len = recipe_tag_len(tag);
+      if (tag != RECIPE_TAG_RINSE) {
+        data.push_back(tag);
+        const bool save = edit.operation == RECIPE_SAVE;
+        if (save && tag == (has_coffee ? RECIPE_TAG_VOLUME : RECIPE_TAG_WATER)) {
+          data.push_back(edit.volume >> 8);
+          data.push_back(edit.volume & 0xff);
+        } else if (save && tag == RECIPE_TAG_INTENSITY) {
+          data.push_back(edit.intensity);
+        } else {
+          data.insert(data.end(), p, p + tag_len);
+        }
+      }
+      p += tag_len;
+    }
+    data.insert(data.end(), {RECIPE_TAG_RINSE, 0x00, recipe_tail(profile, edit.operation)});
+    this->enqueue_(PROP_RECIPE, data);
+    this->read_recipe(profile, drink);  // confirm
+    return;
+  }
+
   if (this->selected_recipe_id_() != drink)
     return;
   if (volume >= 0 && this->recipe_volume_number_ != nullptr)
@@ -232,7 +270,7 @@ void ECAM452::save_user_names_() {
 }
 
 // a4 f0: d0 [len] a4 f0 [start slot] [user count] [22-byte records] [crc 2]. Records are for
-// consecutive slots from the start slot; each is [name 20B][icon][active flag]. The count byte
+// consecutive slots from the start slot; each is [name 20B][icon][cup]. The count byte
 // is the total number of users, not the number of records.
 void ECAM452::on_user_profiles_(const uint8_t *frame, size_t len) {
   if (len < 8)
@@ -241,7 +279,6 @@ void ECAM452::on_user_profiles_(const uint8_t *frame, size_t len) {
   this->user_count_ = frame[5];
   const size_t records = (len - 8) / USER_RECORD_BYTES;
   bool changed = false;
-  int active_slot = -1;
   for (size_t r = 0; r < records; r++) {
     const uint8_t *rec = frame + 6 + r * USER_RECORD_BYTES;
     const size_t slot = start + r;
@@ -249,8 +286,6 @@ void ECAM452::on_user_profiles_(const uint8_t *frame, size_t len) {
       continue;
     UserSlot &user = this->users_[slot - 1];
     const uint8_t icon = rec[USER_NAME_BYTES];
-    if (rec[USER_NAME_BYTES + 1] == 0x01)
-      active_slot = slot;
     std::string name = icon == ICON_PLACEHOLDER ? std::string() : utf16be_decode(rec, USER_NAME_BYTES);
     if (name != user.name) {
       user.name = std::move(name);
@@ -263,8 +298,8 @@ void ECAM452::on_user_profiles_(const uint8_t *frame, size_t len) {
              this->users_[2].name.c_str(), this->users_[3].name.c_str());
     this->apply_user_options_();
   }
-  if (active_slot >= 1)
-    this->publish_user_active_(active_slot);
+  // The active user comes from a9 f0 and 95 f0.
+  this->publish_user_active_(this->active_user_slot_);
 }
 
 // a9 f0: d0 07 a9 f0 [slot] [00] [crc 2]
@@ -293,7 +328,7 @@ void ECAM452::on_profile_setting_(const uint8_t *frame, size_t len) {
 // Favourites
 // ---------------------------------------------------------------------------
 
-// ac f0 write: [profile][drink ids, zero-padded to 12 bytes like the machine's own frames].
+// ad f0: [profile][11 drink ids, 0 = empty].
 void ECAM452::write_favorites(uint8_t profile, const std::vector<uint8_t> &drinks) {
   if (profile < 1 || profile > USER_SLOTS || drinks.size() > FAV_MAX)
     return;
@@ -305,8 +340,8 @@ void ECAM452::write_favorites(uint8_t profile, const std::vector<uint8_t> &drink
     }
     data.push_back(id);
   }
-  data.resize(1 + FAV_MAX + 1, 0x00);
-  this->send_frame_(PROP_FAVORITES, data);
+  data.resize(1 + FAV_MAX, 0x00);
+  this->enqueue_(PROP_FAVORITES_WRITE, data);
   this->read_favorites_(profile);
 }
 

@@ -34,7 +34,7 @@ XOR) over the whole frame except the CRC itself.
 | `a8 f0`           | STM32 to ESP | per-profile recipe display order                         |
 | `a9 f0`           | both         | switch / report active TFT user                          |
 | `aa f0`           | STM32 to ESP | custom profile names                                     |
-| `ac f0`           | both         | per-profile favourite drinks                             |
+| `ac f0` / `ad f0` | both         | per-profile favourite drinks, read / write               |
 | `b9 f0`           | both         | activate / report active BeanAdapt profile               |
 | `ba f0` / `bb f0` | both         | BeanAdapt profile read / write                           |
 | `e1 0f`           | STM32 to ESP | busy: a request for the TFT was dropped                  |
@@ -152,7 +152,7 @@ nibble the cloud icon:
 | `0x33` | three of four bars                            |
 | `0x34` | one bar                                       |
 | `0x35` | grey WiFi icon (not connected)                |
-| `0x36` | one red bar (upstream unreachable)            |
+| `0x36` | red bars (upstream unreachable)               |
 | `0x05` / `0x06` | WLAN-off acknowledgement             |
 
 This firmware sends `0x31` / `0x33` / `0x34` by RSSI (≥ -60 dBm, ≥ -75 dBm, below),
@@ -224,7 +224,7 @@ Names are UTF-16BE, 20 bytes (10 characters), zero-padded.
 - `a4 f0` request: `[start slot][count]`. The machine also pushes it after a
   create, delete or switch.
 - `a4 f0` reply: `[start slot][user count][records]`, one 22-byte record
-  `[name 20B][icon][active flag]` per slot from the start slot on. The count byte
+  `[name 20B][icon][cup]` per slot from the start slot on. The count byte
   is the total number of users, so the record count is `(frame length - 8) / 22`.
   `icon = 0xff` marks an unused placeholder slot.
 - `a5 f0` create / rename: `[slot][count][name 20B][00][ff]`. There is no icon or
@@ -235,6 +235,10 @@ Names are UTF-16BE, 20 bytes (10 characters), zero-padded.
 - `95 f0` at `0x03ee` reads the active user, 0-based (slot = value + 1).
 
 ## Recipes (a6 f0 read, 83 f0 write)
+
+A change sends the whole stored recipe back with the new values, without tag `0x27`, followed by
+`27 00` and the last byte described under Brewing. A milk drink without its milk or accessory stops
+halfway.
 
 Read request: `[profile][drink]`. Reply: `[profile][drink][TLV body]` with
 `[tag][value]` items. Value lengths per tag:
@@ -261,15 +265,15 @@ Read request: `[profile][drink]`. Reply: `[profile][drink][TLV body]` with
 
 Parsing stops at an unknown tag.
 
-## Favourites (ac f0)
+## Favourites (ac f0 read, ad f0 write)
 
-`[profile][drink ids, 0 = empty]`, 12 bytes wide, at most 11 ids. Writes use the
-same layout.
+`[profile][11 drink ids, 0 = empty]`, the newest first.
 
 ## BeanAdapt (b9 f0, ba f0, bb f0)
 
 - `ba f0 [slot]` reads a profile, `bb f0` writes one:
-  `[slot][name 40B][B0 roast][B1 temp][B2 grind][B3 = 0][B4 configured][B5 active]`,
+  `[slot][name 40B][B0 grind][B1 temp][B2 aroma][B3 = 0][B4 configured][B5 active]`,
+  the grind in half steps (10 = 5.0), the temperature 0 low to 3 very high, the aroma 1-5,
   the name in UTF-16BE (20 characters).
 - Rename: write the new name with B0-B2 unchanged and `B4 = 0x01`.
 - Delete: write the current name and B0-B2 with `B4 = 0x00`. The machine then

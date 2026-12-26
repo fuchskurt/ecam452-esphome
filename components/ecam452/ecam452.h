@@ -159,6 +159,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void set_pin(uint32_t pin);
 
   // --- Recipes (intensity 1 = extra light .. 5 = extra strong) ---
+  // Both read the stored recipe of the active user first and send it back as a whole. The volume
+  // is that of the coffee, or of the water for a drink without coffee.
   void write_recipe(uint8_t drink_id, uint16_t volume_ml, uint8_t intensity);
   void reset_recipe(uint8_t drink_id);
   void read_recipe(uint8_t profile, uint8_t drink_id) { this->enqueue_(PROP_RECIPE_READ, {profile, drink_id}); }
@@ -305,7 +307,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
 
   struct BeanSlot {
     std::string name;
-    uint8_t b0{0}, b1{0}, b2{0};  // roast / temperature / grind, preserved on rename and delete
+    uint8_t b0{0}, b1{0}, b2{0};  // grind / temperature / aroma, preserved on rename and delete
     bool configured{false};       // B4
     bool active{false};           // B5
     bool read{false};             // slot has been read at least once
@@ -315,6 +317,11 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // Rename / delete waiting for a fresh read of the slot's flags.
   static constexpr uint8_t NO_SLOT = 0xff;
   uint8_t pending_bean_slot_{NO_SLOT};
+  // Recipe change waiting for the stored recipe, drink 0 = none.
+  struct {
+    uint8_t drink, operation, intensity;
+    uint16_t volume;
+  } pending_recipe_{};
   std::string pending_bean_name_;  // empty = keep the current name
   uint8_t pending_bean_b4_{0x01};
 

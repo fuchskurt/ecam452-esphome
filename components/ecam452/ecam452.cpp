@@ -100,8 +100,6 @@ void ECAM452::setup() {
   this->apply_bean_options_();
   publish(this->wifi_state_text_sensor_, this->wlan_disabled_ ? "Disabled" : "Enabled");
 
-  // Wake sequence (no CRC), then announce "cloud connected".
-  this->send_raw_({0x05, 0xee, 0x1f, 0x01, 0x60});
   this->send_keepalive_();
   this->read_setting(ADDR_USER_CONF);
   this->read_telemetry_(TEL_SERIAL, 5);
