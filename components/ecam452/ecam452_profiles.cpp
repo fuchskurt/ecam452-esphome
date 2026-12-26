@@ -62,7 +62,10 @@ int DynamicOptions::position_of(uint8_t slot) const {
 }
 
 void publish_select_index(select::Select *sel, size_t index) {
-  if (sel != nullptr && index < sel->size())
+  if (sel == nullptr || index >= sel->size())
+    return;
+  auto current = sel->active_index();
+  if (!sel->has_state() || !current.has_value() || *current != index)
     sel->publish_state(index);
 }
 

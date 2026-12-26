@@ -183,6 +183,7 @@ Read request: `[addr 2][01]`. Values are 4-byte big-endian.
 | `0x003f` | user_conf       | bit 4 energy saving, bit 2 beep, bit 7 water filter |
 | `0x00d2` | PIN             | plain decimal (`0x000004d2` = 1234)      |
 | `0x03ee` | active TFT user | 0-based, read via `95 f0`                |
+| `0xec00` | few beans       | write only, 1 while few are left, holds for 120 s; only with our own power board firmware |
 
 ## Telemetry (a1 0f)
 

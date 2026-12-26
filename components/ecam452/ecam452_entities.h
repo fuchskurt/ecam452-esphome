@@ -62,7 +62,7 @@ class ECAM452Switch : public switch_::Switch, public Parented<ECAM452> {
   SwitchType type_{SwitchType::ENERGY_SAVING};
 };
 
-enum class ButtonAction : uint8_t { BREW, POWER, CANCEL, RECIPE_WRITE, RECIPE_RESET, BEANADAPT_DELETE };
+enum class ButtonAction : uint8_t { BREW, POWER, CANCEL, RECIPE_WRITE, RECIPE_RESET, BEANADAPT_DELETE, BEANS_REFILLED };
 
 class ECAM452Button : public button::Button, public Parented<ECAM452> {
  public:

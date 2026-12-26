@@ -9,6 +9,7 @@ from esphome.const import (
     DEVICE_CLASS_VOLTAGE,
     DEVICE_CLASS_VOLUME_STORAGE,
     DEVICE_CLASS_WATER,
+    DEVICE_CLASS_WEIGHT,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
@@ -23,6 +24,7 @@ from esphome.const import (
 
 from . import CONF_ECAM452_ID, ECAM452_BASE_SCHEMA
 
+UNIT_GRAM = "g"
 UNIT_MILLILITRE = "mL"
 
 
@@ -86,6 +88,14 @@ TYPES = {
     # Drinks since the descaling became due.
     "drinks_overdue": _counter("mdi:counter"),
     "milk_cleanings": _counter("mdi:spray-bottle"),
+    # Calculated from the thickness of the pucks since the refill.
+    "beans_left": sensor.sensor_schema(
+        unit_of_measurement=UNIT_GRAM,
+        accuracy_decimals=0,
+        device_class=DEVICE_CLASS_WEIGHT,
+        state_class=STATE_CLASS_MEASUREMENT,
+        icon="mdi:seed",
+    ),
     "black_coffee_water": _counter(
         "mdi:cup-water", unit_of_measurement=UNIT_MILLILITRE
     ),

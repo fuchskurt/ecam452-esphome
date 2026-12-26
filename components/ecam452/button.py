@@ -80,6 +80,7 @@ ACTIONS = {
     "recipe_write": ButtonAction.RECIPE_WRITE,
     "recipe_reset": ButtonAction.RECIPE_RESET,
     "beanadapt_delete": ButtonAction.BEANADAPT_DELETE,
+    "beans_refilled": ButtonAction.BEANS_REFILLED,
 }
 
 CONFIG_SCHEMA = cv.All(

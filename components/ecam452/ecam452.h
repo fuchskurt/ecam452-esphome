@@ -62,6 +62,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   float get_setup_priority() const override { return setup_priority::DATA; }
 
   void set_wlan_disable_pin(GPIOPin *pin) { this->wlan_pin_ = pin; }
+  void set_bean_capacity(uint16_t grams) { this->bean_capacity_ = grams; }
 
   SUB_SENSOR(brew_progress)
   SUB_SENSOR(descale_level)
@@ -79,6 +80,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_SENSOR(descale_cycles)
   SUB_SENSOR(drinks_overdue)
   SUB_SENSOR(milk_cleanings)
+  SUB_SENSOR(beans_left)
   SUB_SENSOR(grounds_level)
   SUB_SENSOR(grounds_bin_level)
   SUB_SENSOR(black_coffee_water)
@@ -119,6 +121,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_BINARY_SENSOR(descale_due)
   SUB_BINARY_SENSOR(filter_due)
   SUB_BINARY_SENSOR(beans_empty)
+  SUB_BINARY_SENSOR(beans_low)
   SUB_BINARY_SENSOR(fault)
   SUB_BINARY_SENSOR(heater)
   SUB_BINARY_SENSOR(pump)
@@ -147,6 +150,9 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void power_off() { this->send_frame_(PROP_POWER, {0x01, 0x01}); }
   // Turn a machine in any kind of standby on, otherwise turn it off.
   void power_toggle();
+
+  // The hopper was filled up: count its beans from the capacity down again.
+  void beans_refilled();
 
   // --- Machine settings (values are the select option indexes) ---
   void set_temperature(uint8_t v) { this->write_setting_(ADDR_TEMPERATURE, v); }
@@ -252,6 +258,10 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void on_recipe_answer_(const uint8_t *frame, size_t len);
   void on_diagnostics_(const uint8_t *frame, size_t len);
   void update_pending_brew_();
+  void count_beans_(uint32_t grounds);
+  void publish_beans_();
+  float beans_left_() const;
+  void send_beans_();
   void log_unknown_(const uint8_t *frame, size_t len);
 
   // --- Dynamic selects ---
@@ -285,6 +295,15 @@ class ECAM452 : public Component, public uart::UARTDevice {
   uint8_t pending_brew_id_{0};  // recipe waiting for the machine to wake up
   uint32_t pending_since_ms_{0};
   uint32_t last_diagnostics_ms_{0};
+
+  uint16_t bean_capacity_{420};
+  struct BeanCount {
+    uint32_t grounds;  // grounds counter that is already counted
+    uint32_t edges;    // thickness of all pucks since the refill
+    bool known;        // the machine has reported its counter
+    bool empty;        // a drink stopped because there were no beans
+  } bean_count_{};
+  ESPPreferenceObject bean_count_pref_;
 
   uint32_t user_conf_{0};
   bool user_conf_known_{false};  // the other bits, such as the water filter, must not change

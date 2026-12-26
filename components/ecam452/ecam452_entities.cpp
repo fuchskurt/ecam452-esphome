@@ -86,6 +86,9 @@ void ECAM452Button::press_action() {
     case ButtonAction::BEANADAPT_DELETE:
       this->parent_->delete_selected_beanadapt();
       break;
+    case ButtonAction::BEANS_REFILLED:
+      this->parent_->beans_refilled();
+      break;
   }
 }
 

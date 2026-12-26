@@ -96,6 +96,10 @@ void ECAM452::setup() {
     for (uint8_t i = 0; i < USER_SLOTS; i++)
       this->users_[i].name = stored.names[i];
   }
+  this->bean_count_pref_ = global_preferences->make_preference<BeanCount>(0xECA45203);
+  if (!this->bean_count_pref_.load(&this->bean_count_))
+    this->bean_count_ = {};
+  this->publish_beans_();
   this->apply_user_options_();
   this->apply_bean_options_();
   publish(this->wifi_state_text_sensor_, this->wlan_disabled_ ? "Disabled" : "Enabled");
@@ -389,6 +393,7 @@ bool ECAM452::idle_for_poll_() const {
 }
 
 void ECAM452::poll_telemetry_() {
+  this->send_beans_();
   this->read_telemetry_(TEL_DESCALE, 2);
   this->read_telemetry_(TEL_FILTER, 2);
   this->read_telemetry_(TEL_DESCALE_WATER, 2);
@@ -496,6 +501,12 @@ void ECAM452::log_unknown_(const uint8_t *frame, size_t len) {
 
 void ECAM452::on_monitor_(const uint8_t *frame, size_t len) {
   const MonitorPacket p = parse_monitor(frame, len);
+  // A drink that waits for beans tells that the hopper is empty, whatever was counted.
+  if (p.has(ALARM_NO_COFFEE) && !this->last_monitor_.has(ALARM_NO_COFFEE)) {
+    this->bean_count_.empty = true;
+    this->bean_count_pref_.save(&this->bean_count_);
+    this->publish_beans_();
+  }
   this->last_monitor_ = p;
 
   // The STM32 is up: populate the controls with the machine's values.
@@ -528,7 +539,7 @@ void ECAM452::on_monitor_(const uint8_t *frame, size_t len) {
   publish(this->machine_state_text_sensor_, state_name(p));
   publish(this->accessory_text_sensor_, accessory_name(p.accessory));
   // The raw progress byte reads 100 in standby, so only report it while dispensing.
-  publish(this->brew_progress_sensor_, dispensing ? p.progress : 0);
+  publish_change(this->brew_progress_sensor_, dispensing ? p.progress : 0);
   publish(this->brewing_binary_sensor_, dispensing);
   publish(this->ready_binary_sensor_, p.is_ready_to_brew());
   publish(this->tank_missing_binary_sensor_, p.tank_missing);
@@ -539,7 +550,7 @@ void ECAM452::on_monitor_(const uint8_t *frame, size_t len) {
   publish(this->milk_clean_binary_sensor_, p.milk_clean_required());
   publish(this->descale_due_binary_sensor_, p.has(ALARM_DESCALE));
   publish(this->filter_due_binary_sensor_, p.has(ALARM_FILTER));
-  publish(this->beans_empty_binary_sensor_, p.has(ALARM_BEANS_EMPTY | ALARM_NO_COFFEE));
+  publish(this->beans_empty_binary_sensor_, p.has(ALARM_NO_COFFEE));
   publish(this->fault_binary_sensor_, p.has(ALARMS_FAULT));
   publish(this->warnings_text_sensor_, alarm_text(p.alarms, p.container_missing));
 
@@ -550,6 +561,55 @@ void ECAM452::on_monitor_(const uint8_t *frame, size_t len) {
                                              : "Below level 1";
     publish(this->water_level_text_sensor_, level);
   }
+}
+
+// Every puck adds its thickness to the grounds counter, also one that was thrown away. The
+// counter begins at 0 again when the container was emptied.
+void ECAM452::count_beans_(uint32_t grounds) {
+  BeanCount &count = this->bean_count_;
+  if (count.known && grounds == count.grounds)
+    return;
+  if (count.known) {
+    const uint32_t added = grounds > count.grounds ? grounds - count.grounds : grounds;
+    // The machine calls a thinner puck empty, and a container that is called full has got no coffee.
+    if (added >= PUCK_MIN && (grounds != GROUNDS_FORCED || added <= PUCK_MAX)) {
+      // Coffee after an empty hopper: somebody has filled it up.
+      if (count.empty) {
+        count.empty = false;
+        count.edges = 0;
+      }
+      count.edges += added;
+    }
+  }
+  count.grounds = grounds;
+  count.known = true;
+  this->bean_count_pref_.save(&count);
+  this->publish_beans_();
+}
+
+void ECAM452::beans_refilled() {
+  this->bean_count_.edges = 0;
+  this->bean_count_.empty = false;
+  this->bean_count_pref_.save(&this->bean_count_);
+  this->publish_beans_();
+  this->send_beans_();
+}
+
+float ECAM452::beans_left_() const {
+  if (this->bean_count_.empty)
+    return 0.0f;
+  return std::max(0.0f, std::round(this->bean_capacity_ - this->bean_count_.edges * GRAMS_PER_EDGE));
+}
+
+void ECAM452::publish_beans_() {
+  publish_change(this->beans_left_sensor_, this->beans_left_());
+  publish(this->beans_low_binary_sensor_, this->beans_left_() < BEANS_LOW_GRAMS);
+}
+
+// The power board forgets it after two minutes.
+void ECAM452::send_beans_() {
+  const uint8_t low = this->beans_left_() < BEANS_LOW_GRAMS ? 1 : 0;
+  this->enqueue_(PROP_SETTING_WRITE, {(uint8_t) (ADDR_BEANS_LOW >> 8), (uint8_t) ADDR_BEANS_LOW, 0, 0, 0, low});
 }
 
 // 83 f0: d0 07 83 f0 [01] [code] [crc 2]. Code 0 = accepted, 5 = too little water for the drink.
@@ -602,49 +662,52 @@ void ECAM452::on_telemetry_(const uint8_t *frame, size_t len) {
 
   switch (addr) {
     case TEL_DESCALE:  // word 1 is not a reliable hardness reading
-      publish(this->descale_level_sensor_, word(0));
+      publish_change(this->descale_level_sensor_, word(0));
       break;
     case TEL_GROUNDS_PERCENT:
-      publish(this->grounds_level_sensor_, word(0));
+      publish_change(this->grounds_level_sensor_, word(0));
       break;
     case TEL_FILTER:
-      publish(this->filter_replacements_sensor_, word(0));
+      publish_change(this->filter_replacements_sensor_, word(0));
       // The machine wants a new filter after 100000 pulses.
-      publish(this->filter_level_sensor_, std::min(100.0f, word(1) / 1000.0f));
+      publish_change(this->filter_level_sensor_, std::min(100.0f, word(1) / 1000.0f));
       break;
     case TEL_DESCALE_WATER:
-      publish(this->descale_cycles_sensor_, word(0));
-      publish(this->total_water_sensor_, word(1) * ML_PER_PULSE_TOTAL / 1000.0f);  // litres
+      publish_change(this->descale_cycles_sensor_, word(0));
+      publish_change(this->total_water_sensor_, word(1) * ML_PER_PULSE_TOTAL / 1000.0f);  // litres
       break;
     case TEL_SCALE:  // word 0 is the limescale counter, shown in % by TEL_DESCALE
-      publish(this->grounds_bin_level_sensor_, percent_of(word(1), GROUNDS_FULL));
+      if (data_len < 8)
+        break;
+      publish_change(this->grounds_bin_level_sensor_, percent_of(word(1), GROUNDS_FULL));
+      this->count_beans_(word(1));
       break;
     case TEL_MILK_CLEANINGS:  // followed by TEL_DRINKS_OVERDUE
-      publish(this->milk_cleanings_sensor_, word(0));
-      publish(this->drinks_overdue_sensor_, word(1));
+      publish_change(this->milk_cleanings_sensor_, word(0));
+      publish_change(this->drinks_overdue_sensor_, word(1));
       break;
     case TEL_BEVERAGE_WATER:
-      publish(this->black_coffee_water_sensor_, std::round(word(2) * ML_PER_PULSE));
-      publish(this->milk_coffee_water_sensor_, std::round(word(3) * ML_PER_PULSE));
-      publish(this->steam_water_sensor_, std::round(word(4) * ML_PER_STEAM_PULSE));
+      publish_change(this->black_coffee_water_sensor_, std::round(word(2) * ML_PER_PULSE));
+      publish_change(this->milk_coffee_water_sensor_, std::round(word(3) * ML_PER_PULSE));
+      publish_change(this->steam_water_sensor_, std::round(word(4) * ML_PER_STEAM_PULSE));
       break;
     case TEL_COUNT_COFFEE:
-      publish(this->total_black_coffee_sensor_, word(4));
-      publish(this->total_espresso_sensor_, word(5));
-      publish(this->total_coffee_sensor_, word(6));
+      publish_change(this->total_black_coffee_sensor_, word(4));
+      publish_change(this->total_espresso_sensor_, word(5));
+      publish_change(this->total_coffee_sensor_, word(6));
       break;
     case TEL_COUNT_MILK:
-      publish(this->total_cappuccino_sensor_, word(0));
-      publish(this->total_latte_sensor_, word(1));
+      publish_change(this->total_cappuccino_sensor_, word(0));
+      publish_change(this->total_latte_sensor_, word(1));
       break;
     case TEL_COUNT_WATER:
-      publish(this->total_hot_water_sensor_, word(1));
+      publish_change(this->total_hot_water_sensor_, word(1));
       break;
     case TEL_COUNT_TEA:
-      publish(this->total_tea_sensor_, word(0));
+      publish_change(this->total_tea_sensor_, word(0));
       break;
     case TEL_USER1_CUPS:
-      publish(this->cups_user_1_sensor_, word(0));
+      publish_change(this->cups_user_1_sensor_, word(0));
       break;
     case TEL_SERIAL:  // 19 ASCII bytes, mostly from the machine's boot push
       if (data_len >= 19) {

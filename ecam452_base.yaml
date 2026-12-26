@@ -1,3 +1,7 @@
+# Defaults, the device file can set them, too.
+substitutions:
+  bean_capacity: "420" # g of beans in a full hopper
+
 external_components:
   - source:
       type: git
@@ -22,6 +26,7 @@ uart:
 
 ecam452:
   id: ecam
+  bean_capacity: ${bean_capacity}
   uart_id: stm32_uart
   wlan_disable_pin:
     number: ${wlan_disable_pin}
@@ -41,6 +46,8 @@ binary_sensor:
       name: "Filter Used Up"
     beans_empty:
       name: "Beans Empty"
+    beans_low:
+      name: "Beans Low"
     fault:
       name: "Machine Fault"
     heater:
@@ -90,6 +97,8 @@ sensor:
       name: "Drinks With Descaling Due"
     milk_cleanings:
       name: "Milk Cleanings Total"
+    beans_left:
+      name: "Beans Left"
     grounds_level:
       name: "Grounds Container Level"
     grounds_bin_level:
@@ -212,6 +221,10 @@ button:
     action: cancel
     name: "Cancel Brew"
     icon: mdi:cancel
+  - platform: ecam452
+    action: beans_refilled
+    name: "Beans Refilled"
+    icon: mdi:seed-plus
 
   - platform: ecam452
     action: recipe_write

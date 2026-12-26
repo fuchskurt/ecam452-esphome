@@ -60,6 +60,8 @@ TYPES = {
     "filter_due": _problem("mdi:filter-remove"),
     # A drink waits for beans or ground coffee.
     "beans_empty": _problem("mdi:seed-off"),
+    # Calculated, less than 50 g left.
+    "beans_low": _problem("mdi:seed-outline"),
     "fault": _problem("mdi:alert"),
     # Loads that are on
     "heater": _load("mdi:fire"),

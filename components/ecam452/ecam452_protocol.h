@@ -57,6 +57,9 @@ static constexpr uint16_t ADDR_TEMPERATURE = 0x003d;
 static constexpr uint16_t ADDR_AUTO_OFF = 0x003e;
 static constexpr uint16_t ADDR_USER_CONF = 0x003f;
 static constexpr uint16_t ADDR_PIN = 0x00d2;
+// Tells our own power board firmware whether few beans are left, so that the TFT shows it. The
+// original firmware refuses it.
+static constexpr uint16_t ADDR_BEANS_LOW = 0xec00;
 static constexpr uint16_t ADDR_ACTIVE_USER = 0x03ee;  // 0-based, read via 95 f0
 
 // user_conf bits.
@@ -87,6 +90,16 @@ static constexpr float ML_PER_STEAM_PULSE = 1.0f / 9.0f;
 static constexpr float ML_PER_PULSE_TOTAL = 0.4f;
 // Counter at which the grounds container is full (0x0064 word 1, also in 7a 0f).
 static constexpr float GROUNDS_FULL = 562.0f;
+// The machine sets the counter to this value to call the container full.
+static constexpr uint32_t GROUNDS_FORCED = 563;
+// Most that one puck adds to the counter.
+static constexpr uint32_t PUCK_MAX = 90;
+// The machine calculates with this mass of ground coffee per edge of thickness.
+static constexpr float GRAMS_PER_EDGE = 0.237f;
+// The beans are low from here on.
+static constexpr float BEANS_LOW_GRAMS = 50.0f;
+// Thickness from which a puck has got coffee.
+static constexpr uint32_t PUCK_MIN = 10;
 
 // Accessory on the dispensing port (monitor d[0]).
 static constexpr uint8_t ACC_ANY = 0x00;

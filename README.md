@@ -100,6 +100,18 @@ the `Cold Brew:` latte/cappuccino drinks the cold milk carafe, and hot water, te
 and americano the water spout. Hot milk drinks are also refused while the milk
 carafe needs cleaning.
 
+### Beans
+
+The machine has no sensor for its beans. Beans Empty turns on only when a drink stops because the
+puck is too thin. Beans Left is calculated: press Beans Refilled after filling the hopper up, then
+every puck is subtracted, 0.237 g for each encoder edge of its thickness, as the machine calculates.
+Beans Low turns on below 50 g. Set `bean_capacity` to the grams of a full hopper. Ground coffee
+counts as beans. When a drink stopped without beans, Beans Left is 0 until the next coffee, which counts
+as a refill.
+
+With our own firmware of the power board the display shows a message, too, while the beans are low.
+It comes back after every drink.
+
 ### Advanced
 
 Machine Warnings has all alarms of the machine in words. The `binary_sensor:` platform block also
