@@ -34,6 +34,20 @@ uint16_t crc16(const uint8_t *data, size_t len) {
   return crc;
 }
 
+uint8_t xor8(const uint8_t *data, size_t len) {
+  uint8_t value = 0x55;
+  for (size_t i = 0; i < len; i++)
+    value ^= data[i];
+  return value;
+}
+
+std::vector<uint8_t> build_sign_in(const uint8_t *mac) {
+  std::vector<uint8_t> frame = {START_SIGN_IN_TX, 0x0f, 0xe4, 0x1f, 1, 0, 0, 0, 0};
+  frame.insert(frame.end(), mac, mac + 6);
+  frame.push_back(xor8(frame.data(), frame.size()));
+  return frame;
+}
+
 static void append_crc(std::vector<uint8_t> &frame) {
   uint16_t crc = crc16(frame.data(), frame.size());
   frame.push_back(crc >> 8);

@@ -29,6 +29,10 @@ namespace esphome::ecam452 {
 // Frame start bytes.
 static constexpr uint8_t START_TX = 0x0d;  // ESP -> STM32
 static constexpr uint8_t START_RX = 0xd0;  // STM32 -> ESP
+// Sign-in of the module, with an exclusive or instead of the CRC.
+static constexpr uint8_t START_SIGN_IN_TX = 0xc0;
+static constexpr uint8_t START_SIGN_IN_RX = 0x0c;
+static constexpr uint8_t IDENTITY_LEN = 0x0b;  // len of the only frame with this start byte
 
 // Prop codes (frame bytes 2-3).
 static constexpr uint16_t PROP_MONITOR = 0x750f;
@@ -121,6 +125,9 @@ inline uint32_t be32(const uint8_t *p) {
 
 // CRC16/AUG-CCITT over everything but the two trailing CRC bytes.
 uint16_t crc16(const uint8_t *data, size_t len);
+uint8_t xor8(const uint8_t *data, size_t len);
+// c0 [len] e4 1f [version 3] 00 00 [MAC 6] [xor]
+std::vector<uint8_t> build_sign_in(const uint8_t *mac);
 std::vector<uint8_t> build_frame(uint16_t prop, const std::vector<uint8_t> &data);
 
 // Pre-built 83 f0 brew frames, one per drink. Keep in sync with DRINKS in button.py.
@@ -177,6 +184,7 @@ static constexpr uint32_t ALARM_MILK_CLEAN = 1u << 14;
 static constexpr uint32_t ALARM_TANK_NOT_FULL = 1u << 16;  // the usual level, no alarm
 static constexpr uint32_t ALARM_BREW_UNIT_MISSING = 1u << 19;
 static constexpr uint32_t ALARM_NO_COFFEE = 1u << 20;  // a drink waits for beans or ground coffee
+static constexpr uint32_t ALARM_MODULE = 1u << 26;  // our module was silent and has not signed in again
 static constexpr uint32_t ALARM_EEPROM = 1u << 29;
 // What needs a repair, not only the user.
 static constexpr uint32_t ALARMS_FAULT = ALARM_SERVICE | ALARM_BOILER | ALARM_BREW_UNIT | ALARM_WATER_CIRCUIT |

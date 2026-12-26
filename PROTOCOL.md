@@ -17,6 +17,23 @@ STM32 to ESP32:  d0 [len] [prop_hi] [prop_lo] [data...] [crc_hi] [crc_lo]
 CRC: CRC16/AUG-CCITT (polynomial `0x1021`, init `0x1D0F`, no reflection, no final
 XOR) over the whole frame except the CRC itself.
 
+## Sign-in
+
+These frames end with one byte, the exclusive or of all bytes before it and `0x55`:
+
+```
+1. ESP32 to STM32:  c0 0f e4 1f [version 3B] 00 00 [MAC 6B] [xor]
+2. STM32 to ESP32:  0c 0b ee 1f [identity of the machine 7B] [xor]
+3. ESP32 to STM32:  c0 05 ee 1f 01 60
+```
+
+- The STM32 takes step 1 from 1 s after it turned the module on, and wants step 3 within 60 s.
+- It stores the MAC address. The meaning of the two bytes before it is unknown.
+- A second step 1 counts as a crash of the module: the EN-Pin goes high for 5 s. So the ESP32 does
+  not sign in again after a restart of its own.
+- If the module is silent for 60 s, the EN-Pin goes high for 5 s, too, and alarm bit 26 of the monitor
+  packet stays set until the module signs in.
+
 ## Prop codes
 
 | prop              | direction    | meaning                                                  |

@@ -20,8 +20,12 @@
 #include <cmath>
 
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
+#ifdef USE_ESP32
+#include <esp_system.h>
+#endif
 #ifdef USE_API
 #include "esphome/components/api/api_server.h"
 #endif
@@ -44,6 +48,8 @@ static constexpr uint32_t WAKE_TIMEOUT_MS = 120000;       // standby -> ready, w
 static constexpr uint8_t BUSY_RETRIES_MAX = 5;
 static constexpr uint32_t TX_PACE_MS = 100;               // min gap between queued reads
 static constexpr uint32_t WLAN_OFF_HOLD_MS = 3000;        // keep a short EN-Pin pulse visible
+static constexpr uint32_t SIGN_IN_DELAY_MS = 1500;        // the STM32 takes no sign-in in the first second
+static constexpr uint32_t SIGN_IN_RETRY_MS = 90000;       // longer than the 60 s in which it has to be confirmed
 static constexpr uint32_t PIN_REPLY_MIN_GAP_MS = 1000;
 static constexpr size_t TX_QUEUE_MAX = 64;
 static constexpr size_t MAX_LOGGED_UNKNOWN = 64;
@@ -55,6 +61,16 @@ static constexpr uint8_t KA_THREE_BARS = 0x33;
 static constexpr uint8_t KA_ONE_BAR = 0x34;
 static constexpr uint8_t KA_NO_WIFI = 0x35;
 static constexpr uint8_t KA_WLAN_OFF_ACK = 0x06;  // the STM32 hangs if a WLAN-off is not acknowledged
+
+// A module that signs in twice loses its connection for 5 s, so after a restart of the ESP32 alone it
+// stays signed in.
+static bool is_power_on() {
+#ifdef USE_ESP32
+  return esp_reset_reason() == ESP_RST_POWERON;
+#else
+  return true;
+#endif
+}
 
 static void publish(sensor::Sensor *s, float value) {
   if (s != nullptr)
@@ -88,6 +104,7 @@ static bool ha_connected() {
 void ECAM452::setup() {
   if (this->wlan_pin_ != nullptr)
     this->wlan_pin_->setup();
+  this->sign_in_due_ = is_power_on();
 
   // Restore the TFT user names so the dropdown is populated before the machine reports them.
   StoredUserNames stored{};
@@ -147,11 +164,23 @@ void ECAM452::read_uart_() {
   uint8_t b;
   while (this->available() && this->read_byte(&b)) {
     if (this->rx_len_ == 0) {
-      if (b == START_RX)
+      if (b == START_RX || b == START_SIGN_IN_RX)
         this->rx_buf_[this->rx_len_++] = b;
       continue;
     }
     this->rx_buf_[this->rx_len_++] = b;
+    if (this->rx_buf_[0] == START_SIGN_IN_RX) {
+      if (this->rx_buf_[1] != IDENTITY_LEN) {
+        this->rx_len_ = 0;
+      } else if (this->rx_len_ == IDENTITY_LEN + 1) {
+        if (this->rx_buf_[2] == 0xee && xor8(this->rx_buf_, IDENTITY_LEN) == this->rx_buf_[IDENTITY_LEN]) {
+          this->send_raw_({START_SIGN_IN_TX, 0x05, 0xee, 0x1f, 0x01, 0x60});
+          ESP_LOGI(TAG, "Signed in at the power board");
+        }
+        this->rx_len_ = 0;
+      }
+      continue;
+    }
     // Total length is len + 1. Using >= lets a corrupt len of 0 fail the CRC and resync
     // instead of jamming the parser.
     if (this->rx_len_ < 2 || this->rx_len_ < (size_t) this->rx_buf_[1] + 1)
@@ -184,8 +213,29 @@ void ECAM452::update_wlan_pin_() {
   }
 }
 
+// Signs in once after the power came on or the EN-Pin was high, and again if the STM32 reports a fault
+// of the module.
+void ECAM452::check_sign_in_(bool failed) {
+  if (this->wlan_disabled_)
+    return;
+  if (!this->sign_in_due_ &&
+      !(failed && (this->last_sign_in_ms_ == 0 || millis() - this->last_sign_in_ms_ >= SIGN_IN_RETRY_MS)))
+    return;
+  this->sign_in_due_ = false;
+  this->last_sign_in_ms_ = millis();
+  this->set_timeout("sign_in", SIGN_IN_DELAY_MS, [this] {
+    if (this->wlan_disabled_)
+      return;  // it is due again when the EN-Pin goes low
+    uint8_t mac[6];
+    get_mac_address_raw(mac);
+    this->send_raw_(build_sign_in(mac));
+  });
+}
+
 void ECAM452::set_wlan_disabled(bool disabled) {
   this->wlan_disabled_ = disabled;
+  // The STM32 has forgotten the module.
+  this->sign_in_due_ |= !disabled;
   publish(this->wifi_state_text_sensor_, disabled ? "Disabled" : "Enabled");
 }
 
@@ -508,6 +558,7 @@ void ECAM452::on_monitor_(const uint8_t *frame, size_t len) {
     this->publish_beans_();
   }
   this->last_monitor_ = p;
+  this->check_sign_in_(p.has(ALARM_MODULE));
 
   // The STM32 is up: populate the controls with the machine's values.
   if (!this->settings_synced_) {

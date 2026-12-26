@@ -212,6 +212,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
 
  protected:
   // --- TX ---
+  void check_sign_in_(bool failed);
   void send_raw_(const std::vector<uint8_t> &frame);
   void send_frame_(uint16_t prop, const std::vector<uint8_t> &data) { this->send_raw_(build_frame(prop, data)); }
   // Reads are queued and paced: the STM32 drops back-to-back requests.
@@ -276,6 +277,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // --- State ---
   GPIOPin *wlan_pin_{nullptr};
   uint32_t wlan_last_high_ms_{0};
+  bool sign_in_due_{false};
+  uint32_t last_sign_in_ms_{0};
   bool wlan_disabled_{false};
 
   uint8_t rx_buf_[256]{};  // max frame: start byte + len (<= 0xff)
