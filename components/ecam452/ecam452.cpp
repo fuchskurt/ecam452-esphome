@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -53,6 +54,20 @@ static constexpr uint32_t SIGN_IN_RETRY_MS = 90000;       // longer than the 60 
 static constexpr uint32_t PIN_REPLY_MIN_GAP_MS = 1000;
 static constexpr size_t TX_QUEUE_MAX = 64;
 static constexpr size_t MAX_LOGGED_UNKNOWN = 64;
+
+// Requests of the restart, and of the version after a seal without an answer.
+static constexpr uint32_t INSTALL_STEP_MS = 300;
+static constexpr uint8_t INSTALL_TRIES = 5;
+static constexpr uint8_t CHECK_TRIES = 15;
+static constexpr uint8_t RESTARTS = 2;                    // further restarts if the loader does not answer after one
+static constexpr uint32_t RESTART_MS = 3000;              // until the loader answers after a restart
+static constexpr uint32_t REPLUG_MS = 30000;              // for pulling the plug of a machine that does not answer
+static constexpr uint32_t SILENT_MS = 10000;              // without an answer of the power board
+static constexpr uint32_t LOOK_MS = 7000;                 // longer than the 5 s that a loader with a firmware waits
+static constexpr uint8_t LOADER_WHOLE = 2;                // state of the loader: it has a whole firmware
+// States in the answer to f5 0f.
+static constexpr uint8_t FIRMWARE_RESTARTS = 1;
+static constexpr uint8_t FIRMWARE_REFUSES = 2;
 
 // Keep-alive (ed f0) values: upper nibble = TFT WiFi icon, lower nibble = cloud icon.
 static constexpr uint8_t KA_FULL_BARS = 0x31;
@@ -145,7 +160,12 @@ void ECAM452::dump_config() {
 }
 
 void ECAM452::loop() {
+  if (this->is_installing()) {
+    this->run_install_();
+    return;
+  }
   this->read_uart_();
+  this->watch_link_();
   this->update_wlan_pin_();
 
   const uint32_t interval = this->last_monitor_.is_standby() || this->last_monitor_.is_idle() ? DIAGNOSTICS_IDLE_MS
@@ -163,6 +183,10 @@ void ECAM452::loop() {
 void ECAM452::read_uart_() {
   uint8_t b;
   while (this->available() && this->read_byte(&b)) {
+    uint8_t kind, number, state;
+    if (this->install_ == Install::NONE && this->is_silent_ && this->answers_.receive(b, kind, number, state) &&
+        kind == 'H')
+      this->is_empty_ = (state & LOADER_WHOLE) == 0;
     if (this->rx_len_ == 0) {
       if (b == START_RX || b == START_SIGN_IN_RX)
         this->rx_buf_[this->rx_len_++] = b;
@@ -245,6 +269,9 @@ void ECAM452::set_wlan_disabled(bool disabled) {
 
 void ECAM452::send_raw_(const std::vector<uint8_t> &frame) {
   const uint16_t prop = prop_of(frame);
+  // The port belongs to the installation.
+  if (this->is_installing() && prop != PROP_FIRMWARE)
+    return;
   // xx f0 goes to the TFT, one request at a time. The machine refuses the next one with e1 0f.
   // The keep-alive is never answered.
   if ((prop & 0xff) == 0xf0 && prop != PROP_KEEPALIVE) {
@@ -280,6 +307,8 @@ void ECAM452::poll_diagnostics_() {
 }
 
 void ECAM452::enqueue_(uint16_t prop, const std::vector<uint8_t> &data) {
+  if (this->is_installing())
+    return;
   if (this->tx_queue_.size() >= TX_QUEUE_MAX) {
     ESP_LOGW(TAG, "TX queue full, dropping %04x", prop);
     return;
@@ -461,6 +490,7 @@ void ECAM452::poll_telemetry_() {
 
 // Frequently changed settings.
 void ECAM452::read_settings_() {
+  this->enqueue_(PROP_FIRMWARE, {});
   this->read_setting(ADDR_TEMPERATURE);
   this->read_setting(ADDR_AUTO_OFF);
   this->read_setting(ADDR_WATER_HARDNESS);
@@ -486,7 +516,16 @@ void ECAM452::read_profiles_() {
 void ECAM452::dispatch_(const uint8_t *frame, size_t len) {
   if (len < 4)
     return;
+  this->last_frame_ms_ = millis();
+  if (this->is_silent_) {
+    this->is_silent_ = false;
+    this->is_empty_ = false;
+    this->send_frame_(PROP_FIRMWARE, {});
+  }
   switch (be16(frame + 2)) {
+    case PROP_FIRMWARE:
+      this->on_firmware_(frame, len);
+      break;
     case PROP_MONITOR:
       this->on_monitor_(frame, len);
       break;
@@ -801,6 +840,159 @@ void ECAM452::on_setting_(const uint8_t *frame, size_t len) {
       this->pin_known_ = true;
       break;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Firmware of the power board
+// ---------------------------------------------------------------------------
+
+bool ECAM452::install(const uint8_t *file, size_t length) {
+  if (this->is_installing() || length <= FILE_HEAD)
+    return false;
+  const MonitorPacket &m = this->last_monitor_;
+  if (!this->is_silent_ && !m.is_standby()) {
+    ESP_LOGW(TAG, "Installation refused: turn the machine off first");
+    return false;
+  }
+  ESP_LOGI(TAG, "Installing a firmware on the power board");
+  this->file_ = file;
+  this->file_length_ = length;
+  this->tx_queue_.clear();
+  this->last_forward_.clear();
+  this->pending_brew_id_ = 0;
+  this->rx_len_ = 0;
+  this->firmware_.clear();
+  // Each installation without a firmware needs a new answer of the loader.
+  this->is_empty_ = false;
+  // A power board without a firmware is in its loader already.
+  this->restarts_left_ = this->is_silent_ ? 0 : RESTARTS;
+  if (this->is_silent_) {
+    this->begin_install_(Install::RUNNING, REPLUG_MS);
+  } else {
+    this->begin_install_(Install::RESTARTING, 0);
+  }
+  this->is_silent_ = true;
+  return true;
+}
+
+void ECAM452::begin_install_(Install step, uint32_t patience) {
+  this->install_ = step;
+  this->install_tries_ = 0;
+  if (step == Install::RUNNING)
+    this->installer_.begin(this->file_, this->file_length_, patience, millis());
+}
+
+void ECAM452::run_install_() {
+  const uint32_t now = millis();
+  if (this->install_ == Install::RUNNING) {
+    uint8_t b;
+    while (this->available() && this->read_byte(&b))
+      this->installer_.receive(b, now);
+    const std::vector<uint8_t> frame = this->installer_.poll(now);
+    if (!frame.empty())
+      this->write_array(frame);
+    switch (this->installer_.state()) {
+      case Installer::State::DONE:
+        this->end_install_(nullptr);
+        break;
+      case Installer::State::ABSENT:
+        // This ESP was busy while the loader listened.
+        if (this->restarts_left_ > 0) {
+          this->restarts_left_--;
+          this->begin_install_(Install::RESTARTING, 0);
+          break;
+        }
+        this->end_install_("the loader does not answer. If that repeats, it is missing and needs a probe once");
+        break;
+      case Installer::State::FAILED:
+        this->end_install_("the loader does not take the firmware");
+        break;
+      case Installer::State::UNSURE:
+        this->begin_install_(Install::STARTING, 0);
+        break;
+      case Installer::State::FOREIGN:
+        ESP_LOGE(TAG, "The loader has version %u of its messages", this->installer_.loader_version());
+        this->end_install_("this component does not know the loader");
+        break;
+      default:
+        break;
+    }
+    return;
+  }
+  // The answer changes the step, see on_firmware_().
+  this->read_uart_();
+  if (this->install_ == Install::NONE || this->install_ == Install::RUNNING)
+    return;
+  if (this->install_tries_ > 0 && now - this->last_install_ms_ < INSTALL_STEP_MS)
+    return;
+  const bool is_starting = this->install_ == Install::STARTING;
+  if (is_starting && this->install_tries_ >= CHECK_TRIES) {
+    this->end_install_("neither the loader nor the firmware answers after the seal");
+    return;
+  }
+  if (!is_starting && this->install_tries_ >= INSTALL_TRIES) {
+    ESP_LOGW(TAG, "The power board does not restart: pull the plug and put it in again within %u s",
+             (unsigned) (REPLUG_MS / 1000));
+    this->restarts_left_ = 0;
+    this->begin_install_(Install::RUNNING, REPLUG_MS);
+    return;
+  }
+  this->install_tries_++;
+  this->last_install_ms_ = now;
+  this->send_frame_(PROP_FIRMWARE, is_starting ? std::vector<uint8_t>{} : std::vector<uint8_t>{0xb0, 0x07});
+}
+
+void ECAM452::end_install_(const char *error) {
+  if (error == nullptr) {
+    ESP_LOGI(TAG, "The firmware is sent, the power board starts it");
+  } else {
+    ESP_LOGE(TAG, "Installation failed: %s", error);
+  }
+  this->install_ = Install::NONE;
+  this->installer_.end();
+  this->rx_len_ = 0;
+  this->last_look_ms_ = millis();
+  // The machine starts anew, and with it all that was read.
+  this->settings_synced_ = false;
+  this->sign_in_due_ = true;
+}
+
+// f5 0f: d0 09 f5 0f [major] [minor] [patch] [state] [crc 2]
+void ECAM452::on_firmware_(const uint8_t *frame, size_t len) {
+  if (len < 10)
+    return;
+  const uint8_t state = frame[7];
+  if (this->install_ == Install::RESTARTING) {
+    if (state == FIRMWARE_RESTARTS) {
+      this->begin_install_(Install::RUNNING, RESTART_MS);
+    } else if (state == FIRMWARE_REFUSES) {
+      this->end_install_("the machine is not in standby, or still stores its settings");
+    }
+    return;
+  }
+  // Only a whole firmware answers.
+  if (this->install_ == Install::STARTING)
+    this->end_install_(nullptr);
+  char version[16];
+  snprintf(version, sizeof(version), "%u.%u.%u", frame[4], frame[5], frame[6]);
+  if (this->firmware_ != version)
+    ESP_LOGI(TAG, "Firmware of the power board: %s", version);
+  this->firmware_ = version;
+}
+
+// A silent power board may be in its loader without a firmware.
+void ECAM452::watch_link_() {
+  const uint32_t now = millis();
+  if (!this->is_silent_ && now - this->last_frame_ms_ >= SILENT_MS) {
+    ESP_LOGW(TAG, "The power board does not answer");
+    this->is_silent_ = true;
+    this->firmware_.clear();
+    this->last_look_ms_ = now;
+  }
+  if (!this->is_silent_ || now - this->last_look_ms_ < LOOK_MS)
+    return;
+  this->last_look_ms_ = now;
+  this->write_array(Installer::frame('H', 0, {}));
 }
 
 // On WLAN re-enable the STM32 asks for the PIN (90 0f 00 d2) and hangs until it is echoed.

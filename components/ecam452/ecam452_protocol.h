@@ -42,6 +42,7 @@ static constexpr uint16_t PROP_SETTING_WRITE = 0x900f;  // also the STM32's PIN 
 static constexpr uint16_t PROP_SETTING_READ = 0x950f;
 static constexpr uint16_t PROP_TELEMETRY = 0xa10f;
 static constexpr uint16_t PROP_BUSY = 0xe10f;  // a request for the TFT was not taken, another one waits
+static constexpr uint16_t PROP_FIRMWARE = 0xf50f;  // version of the power board firmware, and its restart
 static constexpr uint16_t PROP_RECIPE = 0x83f0;  // brew / cancel / write recipe, ready notify
 static constexpr uint16_t PROP_PROFILE_READ = 0x95f0;
 static constexpr uint16_t PROP_USER_LIST = 0xa4f0;

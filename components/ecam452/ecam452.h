@@ -17,6 +17,7 @@
 #pragma once
 
 #include "ecam452_protocol.h"
+#include "installer.h"
 
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
@@ -206,6 +207,17 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void create_beanadapt_from_inputs(const std::string &name);
   void select_bean_position(size_t pos);
 
+  // --- Firmware of the power board ---
+  // Install the firmware of a `file` with this length, which has to stay there. Returns whether it begins.
+  bool install(const uint8_t *file, size_t length);
+  bool is_installing() const { return this->install_ != Install::NONE; }
+  float get_install_progress() const { return this->installer_.progress(); }
+  // Whether the loader waits for a firmware.
+  bool is_empty() const { return this->is_empty_; }
+  bool is_silent() const { return this->is_silent_; }
+  // Version, empty while it is not known.
+  const std::string &get_firmware() const { return this->firmware_; }
+
   // TFT WLAN-disable request (EN-Pin).
   void set_wlan_disabled(bool disabled);
   bool wlan_disabled() const { return this->wlan_disabled_; }
@@ -233,6 +245,19 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void send_keepalive_();
   // Diagnostics go before the waiting reads, so that they stay regular.
   void poll_diagnostics_();
+
+  // --- Installation ---
+  enum class Install : uint8_t {
+    NONE,
+    RESTARTING,  // the firmware has to start the loader
+    RUNNING,     // the installer talks to the loader
+    STARTING,    // the firmware has to answer after a seal without an answer
+  };
+  void begin_install_(Install step, uint32_t patience);
+  void run_install_();
+  void end_install_(const char *error);
+  void on_firmware_(const uint8_t *frame, size_t len);
+  void watch_link_();
 
   // --- Polling ---
   bool idle_for_poll_() const;
@@ -283,6 +308,20 @@ class ECAM452 : public Component, public uart::UARTDevice {
 
   uint8_t rx_buf_[256]{};  // max frame: start byte + len (<= 0xff)
   size_t rx_len_{0};
+
+  Installer installer_;
+  Installer::Answers answers_;
+  Install install_{Install::NONE};
+  const uint8_t *file_{nullptr};
+  size_t file_length_{0};
+  uint8_t install_tries_{0};
+  uint8_t restarts_left_{0};
+  uint32_t last_install_ms_{0};
+  std::string firmware_;
+  bool is_empty_{false};
+  bool is_silent_{true};
+  uint32_t last_frame_ms_{0};
+  uint32_t last_look_ms_{0};
 
   std::deque<std::vector<uint8_t>> tx_queue_;
   uint32_t last_tx_ms_{0};

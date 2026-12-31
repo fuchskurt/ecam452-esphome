@@ -13,7 +13,8 @@ The UART protocol is documented in [PROTOCOL.md](PROTOCOL.md).
 
 - Board: ESP32-C6 (e.g. ESP32-C6-Zero or esp32-c6-devkitc-1)
 - Connector: J1A, 8-pin machine-pin socket, 2.54 mm pitch
-- Link: UART 115200 8N1 at 3.3 V
+- Link: UART 500000 8N1 at 3.3 V. The original firmware of the power board has 115200 baud and does not work with this
+  version
 
 | J1A pin | Signal   | ESP32-C6                 | Notes                          |
 | ------- | -------- | ------------------------ | ------------------------------ |
@@ -112,6 +113,28 @@ as a refill.
 With our own firmware of the power board the display shows a message, too, while the beans are low.
 It comes back after every drink.
 
+### Firmware of the power board
+
+The ESP32 contains the firmware of the power board, `components/ecam452/firmware.update`. "Power Board Firmware" offers it when its
+version differs from that in the machine:
+
+1. Install the new version of this component on the ESP32 as usual.
+2. Turn the machine off and press **Install** at "Power Board Firmware". It takes some seconds. Settings and counters stay.
+
+All loads stay off during the installation. If the plug is pulled meanwhile, the ESP32 begins again when the machine has power, at most
+three times by itself and then with **Install**. If the machine does not answer, press **Install**, pull the plug and put it in again
+within 30 s. The ESP32 needs a supply of its own for that, for example USB with the 3.3 V of the machine disconnected.
+
+The power board needs the loader, which a probe writes once. `cargo make ota` in the repository of the firmware writes the file, if both
+repositories are beside each other. Another file replaces it with `file: firmware.update` in the `update:` block, next to the YAML file.
+
+`components/ecam452/installer.h` runs on a PC against a model of the loader:
+
+```bash
+g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/installer_test.cpp -o installer_test
+./installer_test components/ecam452/firmware.update
+```
+
 ### Advanced
 
 Machine Warnings has all alarms of the machine in words. The `binary_sensor:` platform block also
@@ -157,6 +180,8 @@ components/ecam452/
   ecam452.h / .cpp         hub: UART I/O, polling, brewing, machine state
   ecam452_profiles.cpp     recipes, user profiles, favourites, BeanAdapt
   ecam452_protocol.h/.cpp  framing, CRC, brew table, packet decoding
+  installer.h              protocol of the loader of the power board
+  firmware_update.h/.cpp   update entity
   ecam452_entities.h/.cpp  select / switch / button / number / text classes
 ecam452_base.yaml          ESPHome package with all entities
 ecam452.yaml               device config to copy

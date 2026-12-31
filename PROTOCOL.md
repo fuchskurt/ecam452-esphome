@@ -1,7 +1,7 @@
 # ECAM452 UART protocol
 
 De'Longhi Eletta Explore ECAM450/ECAM452 with the factory AY008ESP1 (ESP32-WROVER)
-WiFi module replaced by an ESP32-C6. This describes the protocol as implemented by
+WiFi module replaced by an ESP32-C6 and our own firmware on the power board. The port has 500000 baud, 8N1. This describes the protocol as implemented by
 this firmware.
 
 ## Frame format
@@ -56,10 +56,17 @@ These frames end with one byte, the exclusive or of all bytes before it and `0x5
 | `ba f0` / `bb f0` | both         | BeanAdapt profile read / write                           |
 | `e1 0f`           | STM32 to ESP | busy: a request for the TFT was dropped                  |
 | `ed f0`           | ESP to STM32 | keep-alive / connection state                            |
+| `f5 0f`           | both         | version of our own firmware, and its restart for an update |
 
 The STM32 answers `xx 0f` itself. It passes `xx f0` on to the TFT, one request at a time. While the
 TFT has not answered, for at most 500 ms, it drops the next one and answers `e1 0f` instead. This
 firmware then sends the request again, up to five times. Reads are paced about 100 ms apart.
+
+## Firmware of the power board (f5 0f)
+
+Without data the STM32 answers `[major] [minor] [patch] 00`. With the data `b0 07` it restarts for an update: the last byte is `01`
+if it does, and `02` if the machine is not in standby or still stores its settings. Its loader then listens for 500 ms and takes a
+firmware page by page, see `components/ecam452/installer.h`. The loader and the firmware use the same port.
 
 ## Power (84 0f)
 

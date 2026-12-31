@@ -21,7 +21,7 @@ uart:
   id: stm32_uart
   tx_pin: ${uart_tx_pin}
   rx_pin: ${uart_rx_pin}
-  baud_rate: 115200
+  baud_rate: 500000
   rx_buffer_size: 2048
 
 ecam452:
@@ -31,6 +31,11 @@ ecam452:
   wlan_disable_pin:
     number: ${wlan_disable_pin}
     mode: { input: true, pulldown: true }
+
+update:
+  - platform: ecam452
+    id: power_board_update
+    name: "Power Board Firmware"
 
 binary_sensor:
   - platform: ecam452
