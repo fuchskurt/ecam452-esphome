@@ -7,7 +7,7 @@ to the machine's STM32 over UART. Everything runs locally in Home Assistant, wit
 no cloud account or De'Longhi app: brew any drink, read the machine state, edit
 recipes, manage profiles and track the maintenance counters.
 
-The power board needs [our own firmware](https://github.com/fuchskurt/ecam452_rust). The UART protocol is documented in
+The power board needs [our own firmware](https://github.com/fuchskurt/OpenHAF/tree/main/devices/ecam452). The UART protocol is documented in
 [PROTOCOL.md](PROTOCOL.md).
 
 ## Hardware
@@ -127,7 +127,7 @@ All loads stay off during the installation. If the plug is pulled meanwhile, the
 three times by itself and then with **Install**. If the machine does not answer or does not restart, press **Install**, pull the plug
 within 30 s and put it in again: the ESP32 remembers the installation, and the loader listens for 4 s.
 
-The power board needs the loader, which a probe writes once. `cargo make ota` in the repository of the firmware writes the file, if both
+The power board needs the loader, which a probe writes once. `cargo make ota` in `devices/ecam452` of OpenHAF writes the file, if both
 repositories are beside each other. Another file replaces it with `file: firmware.update` in the `update:` block, next to the YAML file.
 
 The packets and the installation run on a PC, too:

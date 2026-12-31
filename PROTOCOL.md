@@ -1,6 +1,6 @@
 # Protocol between the ESP32 and the power board
 
-De'Longhi Eletta Explore ECAM450/ECAM452 with [our own firmware](https://github.com/fuchskurt/ecam452_rust) on the power board (STM32)
+De'Longhi Eletta Explore ECAM450/ECAM452 with [our own firmware](https://github.com/fuchskurt/OpenHAF/tree/main/devices/ecam452) on the power board (STM32)
 and an ESP32-C6 in place of the factory WiFi module. The display (TFT) has its factory firmware. The factory firmware of the power board
 does not know this protocol.
 
@@ -47,7 +47,7 @@ goes before requests for the TFT.
 A request is sent up to five times, but a drink only again after "busy", because its answer may be what was lost. The power board counts as
 silent after 5 s. An ESP32 that is silent for 120 s is an alarm on the display, until its next packet.
 
-The loader of the power board has [packets of its own](https://github.com/fuchskurt/ecam452_rust/blob/HEAD/docs/update.md), see
+The loader of the power board has [packets of its own](https://github.com/fuchskurt/OpenHAF/tree/main/devices/ecam452/blob/HEAD/docs/update.md), see
 `components/ecam452/installer.h`. It listens for 500 ms after a restart, and for 4 s after the supply came on.
 
 ## State
