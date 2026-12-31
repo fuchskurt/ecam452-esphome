@@ -19,14 +19,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
-#ifdef USE_ESP32
-#include <esp_system.h>
-#endif
 #ifdef USE_API
 #include "esphome/components/api/api_server.h"
 #endif
@@ -39,21 +37,19 @@ namespace esphome::ecam452 {
 static const char *const TAG = "ecam452";
 
 static constexpr uint32_t KEEPALIVE_INTERVAL_MS = 5000;
-static constexpr uint32_t MONITOR_INTERVAL_MS = 2130;
-static constexpr uint32_t SETTINGS_INTERVAL_MS = 15000;
-static constexpr uint32_t TELEMETRY_INTERVAL_MS = 30000;
+static constexpr uint32_t BEANS_INTERVAL_MS = 30000;      // the power board forgets them after 120 s
+static constexpr uint32_t DISPLAY_INTERVAL_MS = 15000;
 static constexpr uint32_t PROFILES_INTERVAL_MS = 15 * 60 * 1000;
-static constexpr uint32_t DIAGNOSTICS_ACTIVE_MS = 1000;  // while a program runs
-static constexpr uint32_t DIAGNOSTICS_IDLE_MS = 5000;
 static constexpr uint32_t WAKE_TIMEOUT_MS = 120000;       // standby -> ready, with heating and rinse
-static constexpr uint8_t BUSY_RETRIES_MAX = 5;
-static constexpr uint32_t TX_PACE_MS = 100;               // min gap between queued reads
+static constexpr uint32_t SETTLE_MS = 500;                // changed parameters are read together
 static constexpr uint32_t WLAN_OFF_HOLD_MS = 3000;        // keep a short EN-Pin pulse visible
-static constexpr uint32_t SIGN_IN_DELAY_MS = 1500;        // the STM32 takes no sign-in in the first second
-static constexpr uint32_t SIGN_IN_RETRY_MS = 90000;       // longer than the 60 s in which it has to be confirmed
-static constexpr uint32_t PIN_REPLY_MIN_GAP_MS = 1000;
-static constexpr size_t TX_QUEUE_MAX = 64;
-static constexpr size_t MAX_LOGGED_UNKNOWN = 64;
+// The TFT has 500 ms for its answer, everything else is answered at once.
+static constexpr uint32_t DISPLAY_ANSWER_MS = 1000;
+static constexpr uint32_t ANSWER_MS = 200;
+static constexpr uint32_t RETRY_MS = 100;                 // while the TFT is busy
+static constexpr uint8_t REQUEST_TRIES = 5;
+static constexpr uint8_t SILENT_TRIES = 2;                // of a TFT that does not answer
+static constexpr size_t REQUESTS_MAX = 64;
 
 // Requests of the restart, and of the version after a seal without an answer.
 static constexpr uint32_t INSTALL_STEP_MS = 300;
@@ -62,30 +58,31 @@ static constexpr uint8_t CHECK_TRIES = 15;
 static constexpr uint8_t RESTARTS = 2;                    // further restarts if the loader does not answer after one
 static constexpr uint32_t RESTART_MS = 3000;              // until the loader answers after a restart
 static constexpr uint32_t REPLUG_MS = 30000;              // for pulling the plug of a machine that does not answer
-static constexpr uint32_t SILENT_MS = 10000;              // without an answer of the power board
+static constexpr uint32_t SILENT_MS = 5000;               // the power board sends its state every second
+static constexpr uint32_t HELLO_MS = 2000;                // until the power board answers
 static constexpr uint32_t LOOK_MS = 7000;                 // longer than the 5 s that a loader with a firmware waits
 static constexpr uint8_t LOADER_WHOLE = 2;                // state of the loader: it has a whole firmware
-// States in the answer to f5 0f.
-static constexpr uint8_t FIRMWARE_RESTARTS = 1;
-static constexpr uint8_t FIRMWARE_REFUSES = 2;
+// The request for a restart of the first firmware with a loader, which had the frames of De'Longhi.
+static constexpr uint8_t OLD_RESTART[] = {0x0d, 0x07, 0xf5, 0x0f, 0xb0, 0x07, 0x79, 0x7a};
 
-// Keep-alive (ed f0) values: upper nibble = TFT WiFi icon, lower nibble = cloud icon.
+// Keep-alive values: upper nibble = TFT WiFi icon, lower nibble = cloud icon.
 static constexpr uint8_t KA_FULL_BARS = 0x31;
 static constexpr uint8_t KA_CLOUD_DOWN = 0x32;
 static constexpr uint8_t KA_THREE_BARS = 0x33;
 static constexpr uint8_t KA_ONE_BAR = 0x34;
 static constexpr uint8_t KA_NO_WIFI = 0x35;
-static constexpr uint8_t KA_WLAN_OFF_ACK = 0x06;  // the STM32 hangs if a WLAN-off is not acknowledged
 
-// A module that signs in twice loses its connection for 5 s, so after a restart of the ESP32 alone it
-// stays signed in.
-static bool is_power_on() {
-#ifdef USE_ESP32
-  return esp_reset_reason() == ESP_RST_POWERON;
-#else
-  return true;
-#endif
-}
+// What the sensors show, as external numbers with their count.
+static constexpr struct {
+  uint16_t first;
+  uint8_t count;
+} PARAMETERS[] = {
+    {ADDR_TEMPERATURE, 3},  // with ADDR_AUTO_OFF and ADDR_USER_CONF
+    {ADDR_WATER_HARDNESS, 1}, {TEL_GROUNDS_PERCENT, 1}, {TEL_DESCALE, 1},      {TEL_SCALE, 2},
+    {TEL_DESCALE_WATER, 2},   {TEL_FILTER, 2},          {TEL_MILK_CLEANINGS, 2}, {TEL_SERIAL, 5},
+    {TEL_COUNT_COFFEE, 10},   {TEL_COUNT_MILK, 7},      {TEL_COUNT_WATER, 2},  {TEL_COUNT_TEA, 1},
+    {TEL_BEVERAGE_WATER, 8},  {TEL_USER1_CUPS, 1},
+};
 
 static void publish(sensor::Sensor *s, float value) {
   if (s != nullptr)
@@ -94,6 +91,10 @@ static void publish(sensor::Sensor *s, float value) {
 // For values that are read often: only changes are published.
 static void publish_change(sensor::Sensor *s, float value) {
   if (s != nullptr && (!s->has_state() || s->get_raw_state() != value))
+    s->publish_state(value);
+}
+static void publish_step(sensor::Sensor *s, float value, float step) {
+  if (s != nullptr && (!s->has_state() || std::fabs(s->get_raw_state() - value) >= step))
     s->publish_state(value);
 }
 static void publish(binary_sensor::BinarySensor *s, bool value) {
@@ -105,7 +106,6 @@ static void publish(text_sensor::TextSensor *s, const std::string &value) {
     s->publish_state(value);
 }
 static float percent_of(uint32_t value, float full) { return std::min(100.0f, value * 100.0f / full); }
-static uint16_t prop_of(const std::vector<uint8_t> &frame) { return frame.size() < 4 ? 0 : be16(frame.data() + 2); }
 
 // Whether Home Assistant is connected; assumed true without the API.
 static bool ha_connected() {
@@ -119,7 +119,6 @@ static bool ha_connected() {
 void ECAM452::setup() {
   if (this->wlan_pin_ != nullptr)
     this->wlan_pin_->setup();
-  this->sign_in_due_ = is_power_on();
 
   // Restore the TFT user names so the dropdown is populated before the machine reports them.
   StoredUserNames stored{};
@@ -136,17 +135,12 @@ void ECAM452::setup() {
   this->apply_bean_options_();
   publish(this->wifi_state_text_sensor_, this->wlan_disabled_ ? "Disabled" : "Enabled");
 
-  this->send_keepalive_();
-  this->read_setting(ADDR_USER_CONF);
-  this->read_telemetry_(TEL_SERIAL, 5);
-
   this->set_interval("keepalive", KEEPALIVE_INTERVAL_MS, [this] { this->send_keepalive_(); });
-  this->set_interval("monitor", MONITOR_INTERVAL_MS, [this] { this->send_frame_(PROP_MONITOR, {}); });
-  this->set_interval("telemetry", TELEMETRY_INTERVAL_MS, [this] { this->poll_telemetry_(); });
-  // Settings changed on the TFT are only seen by polling; skip while brewing.
-  this->set_interval("settings", SETTINGS_INTERVAL_MS, [this] {
+  this->set_interval("beans", BEANS_INTERVAL_MS, [this] { this->send_beans_(); });
+  // What is changed on the TFT is only seen by asking it; skip while brewing.
+  this->set_interval("display", DISPLAY_INTERVAL_MS, [this] {
     if (this->idle_for_poll_())
-      this->read_settings_();
+      this->read_display_();
   });
   this->set_interval("profiles", PROFILES_INTERVAL_MS, [this] {
     if (this->idle_for_poll_())
@@ -167,59 +161,26 @@ void ECAM452::loop() {
   this->read_uart_();
   this->watch_link_();
   this->update_wlan_pin_();
-
-  const uint32_t interval = this->last_monitor_.is_standby() || this->last_monitor_.is_idle() ? DIAGNOSTICS_IDLE_MS
-                                                                                             : DIAGNOSTICS_ACTIVE_MS;
-  if (millis() - this->last_diagnostics_ms_ >= interval)
-    this->poll_diagnostics_();
-
-  if (!this->tx_queue_.empty() && millis() - this->last_tx_ms_ >= TX_PACE_MS) {
-    this->send_raw_(this->tx_queue_.front());
-    this->tx_queue_.pop_front();
-    this->last_tx_ms_ = millis();
+  if (this->has_state_ && this->is_stale_ && millis() - this->changed_ms_ >= SETTLE_MS) {
+    this->is_stale_ = false;
+    this->read_parameters_();
   }
+  this->run_requests_();
 }
 
 void ECAM452::read_uart_() {
   uint8_t b;
+  Packet packet;
   while (this->available() && this->read_byte(&b)) {
     uint8_t kind, number, state;
-    if (this->install_ == Install::NONE && this->is_silent_ && this->answers_.receive(b, kind, number, state) &&
-        kind == 'H')
+    if (this->is_silent_ && this->answers_.receive(b, kind, number, state) && kind == 'H')
       this->is_empty_ = (state & LOADER_WHOLE) == 0;
-    if (this->rx_len_ == 0) {
-      if (b == START_RX || b == START_SIGN_IN_RX)
-        this->rx_buf_[this->rx_len_++] = b;
-      continue;
-    }
-    this->rx_buf_[this->rx_len_++] = b;
-    if (this->rx_buf_[0] == START_SIGN_IN_RX) {
-      if (this->rx_buf_[1] != IDENTITY_LEN) {
-        this->rx_len_ = 0;
-      } else if (this->rx_len_ == IDENTITY_LEN + 1) {
-        if (this->rx_buf_[2] == 0xee && xor8(this->rx_buf_, IDENTITY_LEN) == this->rx_buf_[IDENTITY_LEN]) {
-          this->send_raw_({START_SIGN_IN_TX, 0x05, 0xee, 0x1f, 0x01, 0x60});
-          ESP_LOGI(TAG, "Signed in at the power board");
-        }
-        this->rx_len_ = 0;
-      }
-      continue;
-    }
-    // Total length is len + 1. Using >= lets a corrupt len of 0 fail the CRC and resync
-    // instead of jamming the parser.
-    if (this->rx_len_ < 2 || this->rx_len_ < (size_t) this->rx_buf_[1] + 1)
-      continue;
-    const uint16_t calc = crc16(this->rx_buf_, this->rx_len_ - 2);
-    if (calc == be16(this->rx_buf_ + this->rx_len_ - 2)) {
-      this->dispatch_(this->rx_buf_, this->rx_len_);
-    } else {
-      ESP_LOGW(TAG, "CRC mismatch on %02x%02x", this->rx_buf_[2], this->rx_buf_[3]);
-    }
-    this->rx_len_ = 0;
+    if (this->parser_.receive(b, packet))
+      this->on_packet_(packet);
   }
 }
 
-// The STM32 raises the EN-Pin to request WLAN off. React to the rising edge at once, but
+// The power board raises the EN-Pin while the radio is off in the settings. React to the rising edge at once, but
 // hold the state for a while after it drops so a short pulse is not missed.
 void ECAM452::update_wlan_pin_() {
   if (this->wlan_pin_ == nullptr)
@@ -228,38 +189,17 @@ void ECAM452::update_wlan_pin_() {
   if (this->wlan_pin_->digital_read()) {
     this->wlan_last_high_ms_ = now;
     if (!this->wlan_disabled_) {
-      ESP_LOGW(TAG, "EN-Pin (WLAN-disable request) went HIGH");
+      ESP_LOGW(TAG, "EN-Pin went HIGH");
       this->set_wlan_disabled(true);
     }
   } else if (this->wlan_disabled_ && now - this->wlan_last_high_ms_ >= WLAN_OFF_HOLD_MS) {
-    ESP_LOGW(TAG, "EN-Pin (WLAN-disable request) went LOW");
+    ESP_LOGW(TAG, "EN-Pin went LOW");
     this->set_wlan_disabled(false);
   }
 }
 
-// Signs in once after the power came on or the EN-Pin was high, and again if the STM32 reports a fault
-// of the module.
-void ECAM452::check_sign_in_(bool failed) {
-  if (this->wlan_disabled_)
-    return;
-  if (!this->sign_in_due_ &&
-      !(failed && (this->last_sign_in_ms_ == 0 || millis() - this->last_sign_in_ms_ >= SIGN_IN_RETRY_MS)))
-    return;
-  this->sign_in_due_ = false;
-  this->last_sign_in_ms_ = millis();
-  this->set_timeout("sign_in", SIGN_IN_DELAY_MS, [this] {
-    if (this->wlan_disabled_)
-      return;  // it is due again when the EN-Pin goes low
-    uint8_t mac[6];
-    get_mac_address_raw(mac);
-    this->send_raw_(build_sign_in(mac));
-  });
-}
-
 void ECAM452::set_wlan_disabled(bool disabled) {
   this->wlan_disabled_ = disabled;
-  // The STM32 has forgotten the module.
-  this->sign_in_due_ |= !disabled;
   publish(this->wifi_state_text_sensor_, disabled ? "Disabled" : "Enabled");
 }
 
@@ -267,64 +207,85 @@ void ECAM452::set_wlan_disabled(bool disabled) {
 // TX
 // ---------------------------------------------------------------------------
 
-void ECAM452::send_raw_(const std::vector<uint8_t> &frame) {
-  const uint16_t prop = prop_of(frame);
-  // The port belongs to the installation.
-  if (this->is_installing() && prop != PROP_FIRMWARE)
-    return;
-  // xx f0 goes to the TFT, one request at a time. The machine refuses the next one with e1 0f.
-  // The keep-alive is never answered.
-  if ((prop & 0xff) == 0xf0 && prop != PROP_KEEPALIVE) {
-    if (frame != this->last_forward_)
-      this->busy_retries_ = 0;
-    this->last_forward_ = frame;
-  }
-  this->write_array(frame.data(), frame.size());
+uint8_t ECAM452::send_(Kind kind, const std::vector<uint8_t> &content) {
+  this->tag_ = this->tag_ == 0xff ? 1 : this->tag_ + 1;  // 0 is that of the messages
+  const std::vector<uint8_t> bytes = encode_packet({static_cast<uint8_t>(kind), this->tag_, content});
+  this->write_array(bytes.data(), bytes.size());
+  return this->tag_;
 }
 
-// e1 0f: the machine still waits for the TFT's answer to an earlier request and dropped this one.
-void ECAM452::on_busy_() {
-  if (this->last_forward_.empty())
+void ECAM452::ask_(Kind kind, std::vector<uint8_t> content) {
+  // Nobody listens.
+  if (this->is_installing() || this->is_silent_)
     return;
-  if (this->busy_retries_ >= BUSY_RETRIES_MAX) {
-    ESP_LOGW(TAG, "Machine busy, giving up on %04x", prop_of(this->last_forward_));
-    this->busy_retries_ = 0;
-    this->last_forward_.clear();
-    return;
-  }
-  this->busy_retries_++;
-  this->tx_queue_.push_front(this->last_forward_);
-  this->last_tx_ms_ = millis();
-}
-
-void ECAM452::poll_diagnostics_() {
-  this->last_diagnostics_ms_ = millis();
-  for (const auto &frame : this->tx_queue_) {
-    if (prop_of(frame) == PROP_DIAGNOSTICS)
+  for (const Request &waiting : this->requests_) {
+    if (waiting.kind == kind && waiting.content == content)
       return;
   }
-  this->tx_queue_.push_front(build_frame(PROP_DIAGNOSTICS, {}));
-}
-
-void ECAM452::enqueue_(uint16_t prop, const std::vector<uint8_t> &data) {
-  if (this->is_installing())
-    return;
-  if (this->tx_queue_.size() >= TX_QUEUE_MAX) {
-    ESP_LOGW(TAG, "TX queue full, dropping %04x", prop);
+  if (this->requests_.size() >= REQUESTS_MAX) {
+    ESP_LOGW(TAG, "Too many requests, dropping one of kind %u", static_cast<unsigned>(kind));
     return;
   }
-  this->tx_queue_.push_back(build_frame(prop, data));
+  // A TFT that does not answer must not hold up what the power board knows itself.
+  auto place = this->requests_.end();
+  if (kind != Kind::DISPLAY) {
+    place = std::find_if(this->requests_.begin() + (this->request_tries_ > 0 ? 1 : 0), this->requests_.end(),
+                         [](const Request &waiting) { return waiting.kind == Kind::DISPLAY; });
+  }
+  this->requests_.insert(place, {kind, std::move(content)});
+}
+
+// Goes before the waiting requests, but not before the one that waits for its answer.
+void ECAM452::ask_first_(Kind kind, std::vector<uint8_t> content) {
+  if (this->is_installing() || this->is_silent_) {
+    ESP_LOGW(TAG, "The power board does not answer");
+    return;
+  }
+  const size_t place = this->request_tries_ > 0 && !this->requests_.empty() ? 1 : 0;
+  this->requests_.insert(this->requests_.begin() + place, {kind, std::move(content)});
+}
+
+void ECAM452::ask_display_(uint8_t operation, std::vector<uint8_t> data) {
+  data.insert(data.begin(), operation);
+  this->ask_(Kind::DISPLAY, std::move(data));
+}
+
+void ECAM452::run_requests_() {
+  if (this->requests_.empty())
+    return;
+  const Request &request = this->requests_.front();
+  const uint32_t wait = request.kind == Kind::DISPLAY ? DISPLAY_ANSWER_MS : ANSWER_MS;
+  if (this->request_tries_ > 0 && millis() - this->last_request_ms_ < (this->is_refused_busy_ ? RETRY_MS : wait))
+    return;
+  // A drink is not asked for twice: only the answer may be lost.
+  const bool is_drink = request.kind == Kind::DISPLAY && request.content[0] == OP_RECIPE;
+  if (this->request_tries_ >= REQUEST_TRIES || (this->request_tries_ > 0 && is_drink && !this->is_refused_busy_)) {
+    ESP_LOGW(TAG, "No answer to a request of kind %u, operation %02x", static_cast<unsigned>(request.kind),
+             request.content.empty() ? 0 : request.content[0]);
+    this->end_request_();
+    return;
+  }
+  this->request_tries_++;
+  this->is_refused_busy_ = false;
+  this->last_request_ms_ = millis();
+  this->request_tag_ = this->send_(request.kind, request.content);
+}
+
+void ECAM452::end_request_() {
+  this->requests_.pop_front();
+  this->request_tries_ = 0;
+  this->is_refused_busy_ = false;
 }
 
 void ECAM452::write_setting_(uint16_t addr, uint32_t value) {
-  this->send_frame_(PROP_SETTING_WRITE, {(uint8_t) (addr >> 8), (uint8_t) addr, (uint8_t) (value >> 24),
-                                         (uint8_t) (value >> 16), (uint8_t) (value >> 8), (uint8_t) value});
+  this->ask_(Kind::WRITE, {(uint8_t) addr, (uint8_t) (addr >> 8), (uint8_t) value, (uint8_t) (value >> 8),
+                           (uint8_t) (value >> 16), (uint8_t) (value >> 24)});
 }
 
 void ECAM452::set_user_conf_bit_(uint32_t bit, bool on) {
   if (!this->user_conf_known_) {
     ESP_LOGW(TAG, "Setting not changed: the machine has not reported its settings yet");
-    this->read_setting(ADDR_USER_CONF);
+    this->read_values_(ADDR_TEMPERATURE, 3);
     return;
   }
   if (on) {
@@ -335,12 +296,7 @@ void ECAM452::set_user_conf_bit_(uint32_t bit, bool on) {
   this->write_setting_(ADDR_USER_CONF, this->user_conf_);
 }
 
-void ECAM452::set_pin(uint32_t pin) {
-  this->pin_ = pin;
-  this->pin_known_ = true;
-  this->write_setting_(ADDR_PIN, pin);
-  this->read_setting(ADDR_PIN);
-}
+void ECAM452::set_pin(uint32_t pin) { this->write_setting_(ADDR_PIN, pin); }
 
 // Shows the ESP's WiFi link on the TFT: grey without WiFi, cloud grey without Home Assistant,
 // otherwise bars by RSSI.
@@ -354,9 +310,7 @@ void ECAM452::send_keepalive_() {
   }
 #endif
   uint8_t value;
-  if (this->wlan_disabled_) {
-    value = KA_WLAN_OFF_ACK;
-  } else if (!wifi_up) {
+  if (!wifi_up) {
     value = KA_NO_WIFI;
   } else if (!ha_connected()) {
     value = KA_CLOUD_DOWN;
@@ -367,7 +321,7 @@ void ECAM452::send_keepalive_() {
   } else {
     value = KA_ONE_BAR;
   }
-  this->send_frame_(PROP_KEEPALIVE, {value});
+  this->ask_display_(OP_KEEPALIVE, {value});
 }
 
 // ---------------------------------------------------------------------------
@@ -380,7 +334,7 @@ void ECAM452::brew(uint8_t drink_id) {
     return;
   }
   // Refuse up front what the STM32 would reject anyway.
-  const MonitorPacket &m = this->last_monitor_;
+  const MachineState &m = this->state_;
   if (m.tank_missing || m.container_missing || m.water_empty() || m.grounds_full()) {
     ESP_LOGW(TAG, "Brew 0x%02x blocked: %s", drink_id,
              m.tank_missing        ? "water tank missing"
@@ -423,19 +377,21 @@ void ECAM452::brew(uint8_t drink_id) {
 
 void ECAM452::cancel() {
   this->pending_brew_id_ = 0;
-  // The cancel frame is derived from the brew frame, so only a brew started here can be cancelled.
+  // The cancel request is derived from the brew request, so only a brew started here can be cancelled.
   const BrewCmd *cmd = find_brew(this->active_brew_id_);
   if (cmd == nullptr) {
     ESP_LOGW(TAG, "Cancel: no brew started from here");
     return;
   }
-  this->send_raw_(brew_frame(*cmd, this->active_user_slot_, true));
+  std::vector<uint8_t> data = brew_data(*cmd, this->active_user_slot_, true);
+  data.insert(data.begin(), OP_RECIPE);
+  this->ask_first_(Kind::DISPLAY, std::move(data));
   this->active_brew_id_ = 0;
   this->brew_seen_dispensing_ = false;
 }
 
 void ECAM452::power_toggle() {
-  if (this->last_monitor_.is_standby()) {
+  if (this->state_.is_standby()) {
     this->power_on();
   } else {
     this->power_off();
@@ -444,14 +400,14 @@ void ECAM452::power_toggle() {
 
 void ECAM452::send_brew_recipe_(uint8_t drink_id) {
   if (const BrewCmd *cmd = find_brew(drink_id))
-    this->send_raw_(brew_frame(*cmd, this->active_user_slot_));
+    this->ask_display_(OP_RECIPE, brew_data(*cmd, this->active_user_slot_));
 }
 
 // Send the recipe that waits for the machine once it is ready.
 void ECAM452::update_pending_brew_() {
   if (this->pending_brew_id_ == 0)
     return;
-  if (this->last_monitor_.is_ready_to_brew()) {
+  if (this->state_.is_ready_to_brew()) {
     this->send_brew_recipe_(this->pending_brew_id_);
     this->pending_brew_id_ = 0;
   } else if (millis() - this->pending_since_ms_ >= WAKE_TIMEOUT_MS) {
@@ -466,44 +422,24 @@ void ECAM452::update_pending_brew_() {
 // ---------------------------------------------------------------------------
 
 bool ECAM452::idle_for_poll_() const {
-  if (!this->settings_synced_ || this->pending_brew_id_ != 0)
+  if (!this->has_state_ || this->is_silent_ || this->pending_brew_id_ != 0)
     return false;
-  return this->last_monitor_.progress == 0 && !this->last_monitor_.is_dispensing();
+  return !this->state_.is_dispensing();
 }
 
-void ECAM452::poll_telemetry_() {
-  this->send_beans_();
-  this->read_telemetry_(TEL_DESCALE, 2);
-  this->read_telemetry_(TEL_FILTER, 2);
-  this->read_telemetry_(TEL_DESCALE_WATER, 2);
-  this->read_telemetry_(TEL_SCALE, 2);
-  this->read_telemetry_(TEL_COUNT_COFFEE, 10);
-  this->read_telemetry_(TEL_COUNT_MILK, 7);
-  this->read_telemetry_(TEL_COUNT_WATER, 2);
-  this->read_telemetry_(TEL_COUNT_TEA, 1);
-  this->read_telemetry_(TEL_USER1_CUPS, 1);
-  this->read_telemetry_(TEL_BEVERAGE_WATER, 8);
-  this->read_telemetry_(TEL_GROUNDS_PERCENT, 1);
-  this->read_telemetry_(TEL_MILK_CLEANINGS, 2);
-  this->read_telemetry_(TEL_SERIAL, 5);
+void ECAM452::read_parameters_() {
+  for (const auto &block : PARAMETERS)
+    this->read_values_(block.first, block.count);
 }
 
-// Frequently changed settings.
-void ECAM452::read_settings_() {
-  this->enqueue_(PROP_FIRMWARE, {});
-  this->read_setting(ADDR_TEMPERATURE);
-  this->read_setting(ADDR_AUTO_OFF);
-  this->read_setting(ADDR_WATER_HARDNESS);
-  this->read_setting(ADDR_USER_CONF);
+void ECAM452::read_display_() {
   this->read_active_user_();
-  // A BeanAdapt switch on the TFT is only visible in the ba f0 active flag.
+  // A BeanAdapt switch on the TFT is only visible in the active flag of the profile.
   this->read_all_beanadapt_();
 }
 
 // Rarely changed items.
 void ECAM452::read_profiles_() {
-  this->read_setting(ADDR_PIN);
-  this->read_telemetry_(TEL_SERIAL, 5);
   this->read_all_favorites_();
   this->read_user_profiles_();
   this->refresh_selected_recipe();
@@ -513,104 +449,141 @@ void ECAM452::read_profiles_() {
 // RX
 // ---------------------------------------------------------------------------
 
-void ECAM452::dispatch_(const uint8_t *frame, size_t len) {
-  if (len < 4)
-    return;
-  this->last_frame_ms_ = millis();
+void ECAM452::on_packet_(const Packet &packet) {
+  this->last_packet_ms_ = millis();
   if (this->is_silent_) {
     this->is_silent_ = false;
     this->is_empty_ = false;
-    this->send_frame_(PROP_FIRMWARE, {});
+    this->last_hello_ms_ = millis() - HELLO_MS;
+    // The machine may have started anew, and the parameters may be others.
+    this->is_stale_ = true;
+    this->changed_ms_ = millis();
   }
-  switch (be16(frame + 2)) {
-    case PROP_FIRMWARE:
-      this->on_firmware_(frame, len);
-      break;
-    case PROP_MONITOR:
-      this->on_monitor_(frame, len);
-      break;
-    case PROP_TELEMETRY:
-      this->on_telemetry_(frame, len);
-      break;
-    case PROP_SETTING_WRITE:
-      this->on_pin_query_(frame, len);
-      break;
-    case PROP_SETTING_READ:
-      this->on_setting_(frame, len);
-      break;
-    case PROP_PROFILE_READ:
-      this->on_profile_setting_(frame, len);
-      break;
-    case PROP_DIAGNOSTICS:
-      this->on_diagnostics_(frame, len);
-      break;
-    case PROP_RECIPE:
-      this->on_recipe_answer_(frame, len);
-      break;
-    case PROP_BEAN_READ:
-      this->on_beanadapt_(frame, len);
-      break;
-    case PROP_BEAN_ACTIVE:
-      this->on_bean_active_(frame, len);
-      break;
-    case PROP_RECIPE_READ:
-      this->on_recipe_(frame, len);
-      break;
-    case PROP_USER_LIST:
-      this->on_user_profiles_(frame, len);
-      break;
-    case PROP_USER_ACTIVE:
-      this->on_user_active_(frame, len);
-      break;
-    case PROP_FAVORITES:
-      this->on_favorites_(frame, len);
-      break;
-    case PROP_BUSY:
-      this->on_busy_();
+  const std::vector<uint8_t> &content = packet.content;
+  if (packet.kind == KIND_STATE) {
+    MachineState state;
+    if (parse_state(content, state))
+      this->on_state_(state);
+  } else if (packet.kind == KIND_NOTICE) {
+    if (content.size() >= 2 && content[1] == 0xf0)
+      this->on_display_(content[0], content.data() + 2, content.size() - 2);
+  } else if (packet.kind == (static_cast<uint8_t>(Kind::HELLO) | ANSWER)) {
+    this->on_hello_(content);
+  } else if (packet.kind == (static_cast<uint8_t>(Kind::RESTART) | ANSWER)) {
+    this->on_restart_(content);
+  } else if (this->request_tries_ > 0 && !this->requests_.empty() && packet.tag == this->request_tag_ &&
+             packet.kind == (static_cast<uint8_t>(this->requests_.front().kind) | ANSWER)) {
+    const Request request = this->requests_.front();
+    const auto outcome = static_cast<Outcome>(content.empty() ? 0xff : content[0]);
+    if (request.kind == Kind::DISPLAY && (outcome == Outcome::BUSY || outcome == Outcome::SILENT)) {
+      // run_requests_() sends it again, or gives it up.
+      this->is_refused_busy_ = outcome == Outcome::BUSY;
+      if (outcome == Outcome::SILENT && this->request_tries_ >= SILENT_TRIES)
+        this->request_tries_ = REQUEST_TRIES;
+      this->last_request_ms_ = millis() - (this->is_refused_busy_ ? 0 : DISPLAY_ANSWER_MS);
+      return;
+    }
+    this->end_request_();
+    this->on_answer_(request, content);
+  }
+}
+
+void ECAM452::on_answer_(const Request &request, const std::vector<uint8_t> &content) {
+  switch (request.kind) {
+    case Kind::READ: {
+      std::vector<uint32_t> values;
+      for (size_t i = 2; i + 4 <= content.size(); i += 4)
+        values.push_back(le32(content.data() + i));
+      if (!values.empty())
+        this->on_values_(le16(content.data()), values);
+      return;
+    }
+    case Kind::DISPLAY:
+      if (content.size() >= 2 && content[0] == static_cast<uint8_t>(Outcome::DONE)) {
+        this->on_display_(content[1], content.data() + 2, content.size() - 2);
+        return;
+      }
       break;
     default:
-      this->log_unknown_(frame, len);
+      break;
+  }
+  if (content.empty() || content.back() == static_cast<uint8_t>(Outcome::DONE))
+    return;
+  if (request.kind == Kind::POWER) {
+    ESP_LOGW(TAG, "Power refused: allow remote control in the settings of the machine");
+  } else {
+    ESP_LOGW(TAG, "Request of kind %u refused", static_cast<unsigned>(request.kind));
+  }
+}
+
+void ECAM452::on_display_(uint8_t operation, const uint8_t *data, size_t len) {
+  switch (operation) {
+    case OP_READ:
+      this->on_profile_setting_(data, len);
+      break;
+    case OP_RECIPE:
+      this->on_recipe_answer_(data, len);
+      break;
+    case OP_BEAN_READ:
+      this->on_beanadapt_(data, len);
+      break;
+    case OP_BEAN_ACTIVE:
+      this->on_bean_active_(data, len);
+      break;
+    case OP_RECIPE_READ:
+      this->on_recipe_(data, len);
+      break;
+    case OP_USER_LIST:
+      this->on_user_profiles_(data, len);
+      break;
+    case OP_USER_ACTIVE:
+      this->on_user_active_(data, len);
+      break;
+    case OP_FAVORITES:
+      this->on_favorites_(data, len);
+      break;
+    default:
+      this->log_unknown_(operation, data, len);
       break;
   }
 }
 
-// Log each undecoded prop once, so new commands surface in the log.
-void ECAM452::log_unknown_(const uint8_t *frame, size_t len) {
-  static constexpr uint16_t IGNORED[] = {0xa8f0, 0xaaf0, 0xe8f0, 0xe9f0, 0xedf0, 0x84f0, 0xbbf0, 0xa5f0};
-  const uint16_t prop = be16(frame + 2);
-  if (std::find(std::begin(IGNORED), std::end(IGNORED), prop) != std::end(IGNORED))
+// Log each undecoded operation once, so new ones surface in the log.
+void ECAM452::log_unknown_(uint8_t operation, const uint8_t *data, size_t len) {
+  static constexpr uint8_t IGNORED[] = {0xa8, 0xaa, 0xe8, 0xe9, 0xed, 0x84, 0xbb, 0xa5, 0xad};
+  if (std::find(std::begin(IGNORED), std::end(IGNORED), operation) != std::end(IGNORED))
     return;
-  if (std::find(this->logged_unknown_.begin(), this->logged_unknown_.end(), prop) != this->logged_unknown_.end())
+  if (std::find(this->logged_unknown_.begin(), this->logged_unknown_.end(), operation) != this->logged_unknown_.end())
     return;
-  if (this->logged_unknown_.size() < MAX_LOGGED_UNKNOWN)
-    this->logged_unknown_.push_back(prop);
-  char hex[format_hex_size(sizeof(this->rx_buf_))];
-  ESP_LOGW(TAG, "Unknown prop %04x (%u bytes): %s", prop, (unsigned) len, format_hex_to(hex, frame, len));
+  this->logged_unknown_.push_back(operation);
+  char hex[format_hex_size(CONTENT_MAX)];
+  ESP_LOGW(TAG, "Unknown operation %02x (%u bytes): %s", operation, (unsigned) len, format_hex_to(hex, data, len));
 }
 
-void ECAM452::on_monitor_(const uint8_t *frame, size_t len) {
-  const MonitorPacket p = parse_monitor(frame, len);
+void ECAM452::on_state_(const MachineState &p) {
   // A drink that waits for beans tells that the hopper is empty, whatever was counted.
-  if (p.has(ALARM_NO_COFFEE) && !this->last_monitor_.has(ALARM_NO_COFFEE)) {
+  if (p.has(ALARM_NO_COFFEE) && !this->state_.has(ALARM_NO_COFFEE)) {
     this->bean_count_.empty = true;
     this->bean_count_pref_.save(&this->bean_count_);
     this->publish_beans_();
   }
-  this->last_monitor_ = p;
-  this->check_sign_in_(p.has(ALARM_MODULE));
-
-  // The STM32 is up: populate the controls with the machine's values.
-  if (!this->settings_synced_) {
-    this->settings_synced_ = true;
-    this->read_settings_();
+  if (this->has_state_ && p.digest != this->state_.digest) {
+    this->is_stale_ = true;
+    this->changed_ms_ = millis();
+  }
+  this->state_ = p;
+  if (!this->has_state_) {
+    this->has_state_ = true;
+    this->read_display_();
     this->read_profiles_();
+    this->send_beans_();
   }
 
   const uint32_t sig = encode_uint32(p.accessory, p.op_type, p.sub_state, p.progress);
-  if (sig != this->last_monitor_sig_) {
-    this->last_monitor_sig_ = sig;
-    ESP_LOGD(TAG, "Monitor acc=%02x op=%02x sub=%02x prog=%u ready=%d alarms=%08x", p.accessory, p.op_type,
-             p.sub_state, p.progress, p.is_ready_to_brew(), (unsigned) p.alarms);
+  if (sig != this->last_state_sig_) {
+    this->last_state_sig_ = sig;
+    ESP_LOGD(TAG, "State acc=%02x op=%02x sub=%02x prog=%u ready=%d alarms=%08x", p.accessory, p.op_type, p.sub_state,
+             p.progress, p.is_ready_to_brew(), (unsigned) p.alarms);
   }
 
   this->update_pending_brew_();
@@ -643,6 +616,7 @@ void ECAM452::on_monitor_(const uint8_t *frame, size_t len) {
   publish(this->beans_empty_binary_sensor_, p.has(ALARM_NO_COFFEE));
   publish(this->fault_binary_sensor_, p.has(ALARMS_FAULT));
   publish(this->warnings_text_sensor_, alarm_text(p.alarms, p.container_missing));
+  publish(this->last_fault_text_sensor_, fault_text(p.fault));
 
   if (this->water_level_text_sensor_ != nullptr) {
     const char *level = p.tank_missing       ? "Tank missing"
@@ -651,6 +625,29 @@ void ECAM452::on_monitor_(const uint8_t *frame, size_t len) {
                                              : "Below level 1";
     publish(this->water_level_text_sensor_, level);
   }
+
+  publish(this->heater_binary_sensor_, p.heater);
+  publish(this->pump_binary_sensor_, p.pump);
+  publish(this->grinder_binary_sensor_, p.grinder);
+  publish(this->brew_unit_motor_binary_sensor_, p.motor_up || p.motor_home);
+  publish(this->boiler_valve_binary_sensor_, p.valve_boiler);
+  publish(this->outlet_valve_binary_sensor_, p.valve_outlet);
+
+  // Half a degree, so that the noise of the sensor does not fill the history.
+  publish_step(this->boiler_temperature_sensor_, p.boiler, 0.5f);
+  publish_change(this->boiler_target_sensor_, std::round(p.target));
+  publish_change(this->heater_level_sensor_, p.heater_level);
+  publish_change(this->heater_power_sensor_, std::round(p.heater_power()));
+  publish_change(this->mains_voltage_sensor_, p.voltage);
+  publish_change(this->mains_frequency_sensor_, p.frequency);
+  publish_change(this->brew_unit_position_sensor_, p.position);
+  publish_change(this->water_flow_sensor_, p.flow);
+  publish_change(this->dispensed_water_sensor_, p.volume);
+  publish_change(this->water_left_sensor_, p.water_left);
+  publish_change(this->puck_thickness_sensor_, p.puck);
+  publish_change(this->puck_thickness_wanted_sensor_, p.puck_wanted);
+  // In minutes, so that it does not change with every state.
+  publish_change(this->until_off_sensor_, std::ceil(p.until_off / 60.0f));
 }
 
 // Every puck adds its thickness to the grounds counter, also one that was thrown away. The
@@ -699,59 +696,28 @@ void ECAM452::publish_beans_() {
 // The power board forgets it after two minutes.
 void ECAM452::send_beans_() {
   const uint8_t low = this->beans_left_() < BEANS_LOW_GRAMS ? 1 : 0;
-  this->enqueue_(PROP_SETTING_WRITE, {(uint8_t) (ADDR_BEANS_LOW >> 8), (uint8_t) ADDR_BEANS_LOW, 0, 0, 0, low});
+  this->ask_(Kind::BEANS, {low});
 }
 
-// 83 f0: d0 07 83 f0 [01] [code] [crc 2]. Code 0 = accepted, 5 = too little water for the drink.
-void ECAM452::on_recipe_answer_(const uint8_t *frame, size_t len) {
-  if (len < 8 || frame[4] != 0x01 || frame[5] == 0x00)
+// 83: [01] [code]. Code 0 = accepted, 5 = too little water for the drink.
+void ECAM452::on_recipe_answer_(const uint8_t *data, size_t len) {
+  if (len < 2 || data[0] != 0x01 || data[1] == 0x00)
     return;
-  ESP_LOGW(TAG, "Drink refused by the machine, code %02x%s", frame[5],
-           frame[5] == 0x05 ? " (too little water)" : "");
+  ESP_LOGW(TAG, "Drink refused by the machine, code %02x%s", data[1], data[1] == 0x05 ? " (too little water)" : "");
   this->active_brew_id_ = 0;
 }
 
-// 7a 0f, answered by the power board itself, also in standby.
-void ECAM452::on_diagnostics_(const uint8_t *frame, size_t len) {
-  DiagnosticsPacket p;
-  if (!parse_diagnostics(frame, len, p))
-    return;
-  publish_change(this->boiler_temperature_sensor_, p.boiler);
-  publish_change(this->boiler_target_sensor_, p.target);
-  publish_change(this->heater_level_sensor_, p.heater_level * 10);
-  publish_change(this->heater_power_sensor_, std::round(p.heater_power()));
-  publish_change(this->mains_voltage_sensor_, p.voltage);
-  publish_change(this->mains_frequency_sensor_, p.frequency);
-  publish_change(this->brew_unit_position_sensor_, p.position);
-  publish_change(this->water_flow_sensor_, p.flow);
-  publish_change(this->dispensed_water_sensor_, p.volume);
-  publish_change(this->water_left_sensor_, p.water_left);
-  publish_change(this->puck_thickness_sensor_, p.puck);
-  publish_change(this->puck_thickness_wanted_sensor_, p.puck_wanted);
-  // In minutes, so that it does not change with every packet.
-  publish_change(this->until_off_sensor_, std::ceil(p.until_off / 60.0f));
-  publish(this->heater_binary_sensor_, p.heater);
-  publish(this->pump_binary_sensor_, p.pump);
-  publish(this->grinder_binary_sensor_, p.grinder);
-  publish(this->brew_unit_motor_binary_sensor_, p.motor_up || p.motor_home);
-  publish(this->boiler_valve_binary_sensor_, p.valve_boiler);
-  publish(this->outlet_valve_binary_sensor_, p.valve_outlet);
-  publish(this->last_fault_text_sensor_, fault_text(p.fault));
-  publish(this->reset_cause_text_sensor_, reset_text(p.reset_cause));
-}
-
-// a1 0f: d0 [len] a1 0f [addr 2] [uint32 BE words] [crc 2]
-void ECAM452::on_telemetry_(const uint8_t *frame, size_t len) {
-  if (len < 8)
-    return;
-  const uint16_t addr = be16(frame + 4);
-  const uint8_t *data = frame + 6;
-  const size_t data_len = len - 8;
-  ESP_LOGV(TAG, "Telemetry 0x%04x, %u bytes", addr, (unsigned) data_len);
-  auto word = [&](size_t i) -> uint32_t { return i * 4 + 4 <= data_len ? be32(data + i * 4) : 0; };
-
-  switch (addr) {
-    case TEL_DESCALE:  // word 1 is not a reliable hardness reading
+void ECAM452::on_values_(uint16_t first, const std::vector<uint32_t> &values) {
+  auto word = [&](size_t i) -> uint32_t { return i < values.size() ? values[i] : 0; };
+  switch (first) {
+    case ADDR_TEMPERATURE:
+      publish_select_index(this->temperature_select_, word(0));
+      publish_select_index(this->auto_off_select_, word(1));
+      break;
+    case ADDR_WATER_HARDNESS:
+      publish_select_index(this->water_hardness_select_, word(0));
+      break;
+    case TEL_DESCALE:
       publish_change(this->descale_level_sensor_, word(0));
       break;
     case TEL_GROUNDS_PERCENT:
@@ -767,8 +733,6 @@ void ECAM452::on_telemetry_(const uint8_t *frame, size_t len) {
       publish_change(this->total_water_sensor_, word(1) * ML_PER_PULSE_TOTAL / 1000.0f);  // litres
       break;
     case TEL_SCALE:  // word 0 is the limescale counter, shown in % by TEL_DESCALE
-      if (data_len < 8)
-        break;
       publish_change(this->grounds_bin_level_sensor_, percent_of(word(1), GROUNDS_FULL));
       this->count_beans_(word(1));
       break;
@@ -799,46 +763,26 @@ void ECAM452::on_telemetry_(const uint8_t *frame, size_t len) {
     case TEL_USER1_CUPS:
       publish_change(this->cups_user_1_sensor_, word(0));
       break;
-    case TEL_SERIAL:  // 19 ASCII bytes, mostly from the machine's boot push
-      if (data_len >= 19) {
-        std::string serial((const char *) data, 19);
-        while (!serial.empty() && (serial.back() == '\0' || serial.back() == ' '))
-          serial.pop_back();
-        publish(this->serial_text_sensor_, serial);
+    case TEL_SERIAL: {  // 19 ASCII bytes, the first one of each value first
+      std::string serial;
+      for (const uint32_t value : values) {
+        for (int shift = 24; shift >= 0; shift -= 8)
+          serial += (char) (value >> shift);
       }
+      serial.resize(std::min<size_t>(serial.size(), 19));
+      while (!serial.empty() && (serial.back() == '\0' || serial.back() == ' '))
+        serial.pop_back();
+      publish(this->serial_text_sensor_, serial);
       break;
+    }
   }
-}
-
-// 95 0f: d0 [len] 95 0f [addr 2] [value 4] [crc 2]
-void ECAM452::on_setting_(const uint8_t *frame, size_t len) {
-  if (len < 12)
-    return;
-  const uint16_t addr = be16(frame + 4);
-  const uint32_t value = be32(frame + 6);
-  ESP_LOGD(TAG, "Setting 0x%04x = %u", addr, (unsigned) value);
-  switch (addr) {
-    case ADDR_TEMPERATURE:
-      publish_select_index(this->temperature_select_, value);
-      break;
-    case ADDR_AUTO_OFF:
-      publish_select_index(this->auto_off_select_, value);
-      break;
-    case ADDR_WATER_HARDNESS:
-      publish_select_index(this->water_hardness_select_, value);
-      break;
-    case ADDR_USER_CONF:
-      this->user_conf_ = value;
-      this->user_conf_known_ = true;
-      if (this->energy_saving_switch_ != nullptr)
-        this->energy_saving_switch_->publish_state(value & USER_CONF_ENERGY_SAVING);
-      if (this->beep_switch_ != nullptr)
-        this->beep_switch_->publish_state(value & USER_CONF_BEEP);
-      break;
-    case ADDR_PIN:
-      this->pin_ = value;
-      this->pin_known_ = true;
-      break;
+  if (first == ADDR_TEMPERATURE && values.size() >= 3) {
+    this->user_conf_ = word(2);
+    this->user_conf_known_ = true;
+    if (this->energy_saving_switch_ != nullptr)
+      this->energy_saving_switch_->publish_state(this->user_conf_ & USER_CONF_ENERGY_SAVING);
+    if (this->beep_switch_ != nullptr)
+      this->beep_switch_->publish_state(this->user_conf_ & USER_CONF_BEEP);
   }
 }
 
@@ -849,24 +793,24 @@ void ECAM452::on_setting_(const uint8_t *frame, size_t len) {
 bool ECAM452::install(const uint8_t *file, size_t length) {
   if (this->is_installing() || length <= FILE_HEAD)
     return false;
-  const MonitorPacket &m = this->last_monitor_;
-  if (!this->is_silent_ && !m.is_standby()) {
+  if (!this->is_silent_ && !this->state_.is_standby()) {
     ESP_LOGW(TAG, "Installation refused: turn the machine off first");
     return false;
   }
   ESP_LOGI(TAG, "Installing a firmware on the power board");
   this->file_ = file;
   this->file_length_ = length;
-  this->tx_queue_.clear();
-  this->last_forward_.clear();
+  this->requests_.clear();
+  this->request_tries_ = 0;
   this->pending_brew_id_ = 0;
-  this->rx_len_ = 0;
+  this->parser_.reset();
   this->firmware_.clear();
   // Each installation without a firmware needs a new answer of the loader.
   this->is_empty_ = false;
   // A power board without a firmware is in its loader already.
   this->restarts_left_ = this->is_silent_ ? 0 : RESTARTS;
   if (this->is_silent_) {
+    this->write_array(OLD_RESTART, sizeof(OLD_RESTART));
     this->begin_install_(Install::RUNNING, REPLUG_MS);
   } else {
     this->begin_install_(Install::RESTARTING, 0);
@@ -919,7 +863,7 @@ void ECAM452::run_install_() {
     }
     return;
   }
-  // The answer changes the step, see on_firmware_().
+  // The answer changes the step, see on_restart_() and on_hello_().
   this->read_uart_();
   if (this->install_ == Install::NONE || this->install_ == Install::RUNNING)
     return;
@@ -939,7 +883,11 @@ void ECAM452::run_install_() {
   }
   this->install_tries_++;
   this->last_install_ms_ = now;
-  this->send_frame_(PROP_FIRMWARE, is_starting ? std::vector<uint8_t>{} : std::vector<uint8_t>{0xb0, 0x07});
+  if (is_starting) {
+    this->say_hello_();
+  } else {
+    this->send_(Kind::RESTART, {0xb0, 0x07});
+  }
 }
 
 void ECAM452::end_install_(const char *error) {
@@ -950,60 +898,70 @@ void ECAM452::end_install_(const char *error) {
   }
   this->install_ = Install::NONE;
   this->installer_.end();
-  this->rx_len_ = 0;
+  this->parser_.reset();
   this->last_look_ms_ = millis();
-  // The machine starts anew, and with it all that was read.
-  this->settings_synced_ = false;
-  this->sign_in_due_ = true;
+  // The machine starts anew.
+  this->is_silent_ = true;
+  this->has_state_ = false;
 }
 
-// f5 0f: d0 09 f5 0f [major] [minor] [patch] [state] [crc 2]
-void ECAM452::on_firmware_(const uint8_t *frame, size_t len) {
-  if (len < 10)
+// Version of this component (3) and the MAC address, which the machine shows in its menu.
+void ECAM452::say_hello_() {
+  std::vector<uint8_t> content = {2, 0, 0};
+  uint8_t mac[6];
+  get_mac_address_raw(mac);
+  content.insert(content.end(), mac, mac + 6);
+  this->send_(Kind::HELLO, content);
+}
+
+// [version of the messages] [major] [minor] [patch] [cause of the reset]
+void ECAM452::on_hello_(const std::vector<uint8_t> &content) {
+  if (content.size() < 5)
     return;
-  const uint8_t state = frame[7];
-  if (this->install_ == Install::RESTARTING) {
-    if (state == FIRMWARE_RESTARTS) {
-      this->begin_install_(Install::RUNNING, RESTART_MS);
-    } else if (state == FIRMWARE_REFUSES) {
-      this->end_install_("the machine is not in standby, or still stores its settings");
-    }
-    return;
-  }
   // Only a whole firmware answers.
   if (this->install_ == Install::STARTING)
     this->end_install_(nullptr);
   char version[16];
-  snprintf(version, sizeof(version), "%u.%u.%u", frame[4], frame[5], frame[6]);
+  snprintf(version, sizeof(version), "%u.%u.%u", content[1], content[2], content[3]);
   if (this->firmware_ != version)
     ESP_LOGI(TAG, "Firmware of the power board: %s", version);
+  if (content[0] != PROTOCOL_VERSION)
+    ESP_LOGE(TAG, "The power board has version %u of the messages instead of %u: update it", content[0],
+             PROTOCOL_VERSION);
   this->firmware_ = version;
+  publish(this->reset_cause_text_sensor_, reset_text(content[4]));
+}
+
+void ECAM452::on_restart_(const std::vector<uint8_t> &content) {
+  if (this->install_ != Install::RESTARTING || content.empty())
+    return;
+  if (content[0] == static_cast<uint8_t>(Outcome::DONE)) {
+    this->begin_install_(Install::RUNNING, RESTART_MS);
+  } else {
+    this->end_install_("the machine is not in standby, or still stores its settings");
+  }
 }
 
 // A silent power board may be in its loader without a firmware.
 void ECAM452::watch_link_() {
   const uint32_t now = millis();
-  if (!this->is_silent_ && now - this->last_frame_ms_ >= SILENT_MS) {
+  if (!this->is_silent_ && now - this->last_packet_ms_ >= SILENT_MS) {
     ESP_LOGW(TAG, "The power board does not answer");
     this->is_silent_ = true;
+    this->has_state_ = false;
+    this->requests_.clear();
+    this->request_tries_ = 0;
     this->firmware_.clear();
     this->last_look_ms_ = now;
+  }
+  if (this->firmware_.empty() && now - this->last_hello_ms_ >= HELLO_MS) {
+    this->last_hello_ms_ = now;
+    this->say_hello_();
   }
   if (!this->is_silent_ || now - this->last_look_ms_ < LOOK_MS)
     return;
   this->last_look_ms_ = now;
   this->write_array(Installer::frame('H', 0, {}));
-}
-
-// On WLAN re-enable the STM32 asks for the PIN (90 0f 00 d2) and hangs until it is echoed.
-// Rate-limited so it cannot loop with our own PIN writes.
-void ECAM452::on_pin_query_(const uint8_t *frame, size_t len) {
-  // An unread PIN is not echoed, it would set the PIN to 0.
-  if (len < 8 || !this->pin_known_ || be16(frame + 4) != ADDR_PIN || millis() - this->last_pin_reply_ms_ <= PIN_REPLY_MIN_GAP_MS)
-    return;
-  this->last_pin_reply_ms_ = millis();
-  ESP_LOGI(TAG, "STM32 PIN query, echoing the stored PIN");
-  this->write_setting_(ADDR_PIN, this->pin_);
 }
 
 }  // namespace esphome::ecam452

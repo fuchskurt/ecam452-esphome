@@ -18,6 +18,7 @@
 
 #include "ecam452_protocol.h"
 #include "installer.h"
+#include "packet.h"
 
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
@@ -88,7 +89,6 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_SENSOR(milk_coffee_water)
   SUB_SENSOR(steam_water)
   SUB_SENSOR(bean_dial)
-  // Diagnostics (7a 0f)
   SUB_SENSOR(boiler_temperature)
   SUB_SENSOR(boiler_target)
   SUB_SENSOR(heater_level)
@@ -147,8 +147,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // --- Brewing and power ---
   void brew(uint8_t drink_id);
   void cancel();
-  void power_on() { this->send_frame_(PROP_POWER, {0x02, 0x01}); }
-  void power_off() { this->send_frame_(PROP_POWER, {0x01, 0x01}); }
+  void power_on() { this->ask_first_(Kind::POWER, {1}); }
+  void power_off() { this->ask_first_(Kind::POWER, {0}); }
   // Turn a machine in any kind of standby on, otherwise turn it off.
   void power_toggle();
 
@@ -161,8 +161,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void set_water_hardness(uint8_t v) { this->write_setting_(ADDR_WATER_HARDNESS, v); }
   void set_energy_saving(bool on) { this->set_user_conf_bit_(USER_CONF_ENERGY_SAVING, on); }
   void set_beep(bool on) { this->set_user_conf_bit_(USER_CONF_BEEP, on); }
-  void read_setting(uint16_t addr) { this->enqueue_(PROP_SETTING_READ, {(uint8_t) (addr >> 8), (uint8_t) addr, 0x01}); }
-  // Machine PIN, a plain decimal value. Read back so the log shows whether it was accepted.
+  void read_setting(uint16_t addr) { this->read_values_(addr, 1); }
+  // Machine PIN, a plain decimal value.
   void set_pin(uint32_t pin);
 
   // --- Recipes (intensity 1 = extra light .. 5 = extra strong) ---
@@ -170,7 +170,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // is that of the coffee, or of the water for a drink without coffee.
   void write_recipe(uint8_t drink_id, uint16_t volume_ml, uint8_t intensity);
   void reset_recipe(uint8_t drink_id);
-  void read_recipe(uint8_t profile, uint8_t drink_id) { this->enqueue_(PROP_RECIPE_READ, {profile, drink_id}); }
+  void read_recipe(uint8_t profile, uint8_t drink_id) { this->ask_display_(OP_RECIPE_READ, {profile, drink_id}); }
   // Act on the drink selected in "Recipe: Drink".
   void refresh_selected_recipe();
   void write_selected_recipe(uint16_t volume_ml, uint8_t intensity);
@@ -179,7 +179,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void write_recipe_from_inputs();
 
   // --- TFT user profiles (slots 1-4) ---
-  void switch_profile(uint8_t slot) { this->send_frame_(PROP_USER_ACTIVE, {slot}); }
+  void switch_profile(uint8_t slot) { this->ask_display_(OP_USER_ACTIVE, {slot}); }
   void create_profile(uint8_t slot, const std::string &name, uint8_t total);
   void delete_profile(uint8_t slot, uint8_t total);
   // Only the name can be changed over UART; icon and colour have no field on the wire.
@@ -190,8 +190,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void write_favorites(uint8_t profile, const std::vector<uint8_t> &drinks);
 
   // --- BeanAdapt profiles (slots 0-6, 0 = Standard) ---
-  void set_bean_profile(uint8_t slot) { this->send_frame_(PROP_BEAN_ACTIVE, {slot}); }
-  void read_beanadapt(uint8_t slot) { this->enqueue_(PROP_BEAN_READ, {slot}); }
+  void set_bean_profile(uint8_t slot) { this->ask_display_(OP_BEAN_ACTIVE, {slot}); }
+  void read_beanadapt(uint8_t slot) { this->ask_display_(OP_BEAN_READ, {slot}); }
   // b4: 0x01 = configured, 0x00 = deleted.
   void write_beanadapt(uint8_t slot, const std::string &name, uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b4 = 0x01);
   void delete_beanadapt(uint8_t slot);
@@ -223,28 +223,30 @@ class ECAM452 : public Component, public uart::UARTDevice {
   bool wlan_disabled() const { return this->wlan_disabled_; }
 
  protected:
-  // --- TX ---
-  void check_sign_in_(bool failed);
-  void send_raw_(const std::vector<uint8_t> &frame);
-  void send_frame_(uint16_t prop, const std::vector<uint8_t> &data) { this->send_raw_(build_frame(prop, data)); }
-  // Reads are queued and paced: the STM32 drops back-to-back requests.
-  void enqueue_(uint16_t prop, const std::vector<uint8_t> &data);
+  // --- Requests ---
+  struct Request {
+    Kind kind;
+    std::vector<uint8_t> content;
+  };
+  // Requests wait for the answer to the one before. A request that waits already is not added again.
+  void ask_(Kind kind, std::vector<uint8_t> content);
+  void ask_first_(Kind kind, std::vector<uint8_t> content);
+  void ask_display_(uint8_t operation, std::vector<uint8_t> data);
+  uint8_t send_(Kind kind, const std::vector<uint8_t> &content);  // returns the tag
+  void end_request_();
+  void run_requests_();
+  void read_values_(uint16_t first, uint8_t count) { this->ask_(Kind::READ, {(uint8_t) first, (uint8_t) (first >> 8), count}); }
   void write_setting_(uint16_t addr, uint32_t value);
   void set_user_conf_bit_(uint32_t bit, bool on);
-  void read_telemetry_(uint16_t addr, uint8_t words) {
-    this->enqueue_(PROP_TELEMETRY, {(uint8_t) (addr >> 8), (uint8_t) addr, words});
-  }
   void read_active_user_() {
-    this->enqueue_(PROP_PROFILE_READ, {(uint8_t) (ADDR_ACTIVE_USER >> 8), (uint8_t) ADDR_ACTIVE_USER, 0x01});
+    this->ask_display_(OP_READ, {(uint8_t) (ADDR_ACTIVE_USER >> 8), (uint8_t) ADDR_ACTIVE_USER, 0x01});
   }
-  void read_favorites_(uint8_t profile) { this->enqueue_(PROP_FAVORITES, {profile}); }
+  void read_favorites_(uint8_t profile) { this->ask_display_(OP_FAVORITES, {profile}); }
   void read_user_profiles_();
   void read_all_beanadapt_();
   void read_all_favorites_();
   void send_brew_recipe_(uint8_t drink_id);
   void send_keepalive_();
-  // Diagnostics go before the waiting reads, so that they stay regular.
-  void poll_diagnostics_();
 
   // --- Installation ---
   enum class Install : uint8_t {
@@ -256,39 +258,41 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void begin_install_(Install step, uint32_t patience);
   void run_install_();
   void end_install_(const char *error);
-  void on_firmware_(const uint8_t *frame, size_t len);
+  void say_hello_();
+  void on_restart_(const std::vector<uint8_t> &content);
   void watch_link_();
 
   // --- Polling ---
   bool idle_for_poll_() const;
-  void poll_telemetry_();
-  void read_settings_();
+  // What the power board has. It tells when something has changed.
+  void read_parameters_();
+  // What only the TFT has.
+  void read_display_();
   void read_profiles_();
 
   // --- RX ---
   void read_uart_();
   void update_wlan_pin_();
-  void dispatch_(const uint8_t *frame, size_t len);
-  void on_monitor_(const uint8_t *frame, size_t len);
-  void on_telemetry_(const uint8_t *frame, size_t len);
-  void on_setting_(const uint8_t *frame, size_t len);
-  void on_pin_query_(const uint8_t *frame, size_t len);
-  void on_profile_setting_(const uint8_t *frame, size_t len);
-  void on_beanadapt_(const uint8_t *frame, size_t len);
-  void on_bean_active_(const uint8_t *frame, size_t len);
-  void on_recipe_(const uint8_t *frame, size_t len);
-  void on_user_profiles_(const uint8_t *frame, size_t len);
-  void on_user_active_(const uint8_t *frame, size_t len);
-  void on_favorites_(const uint8_t *frame, size_t len);
-  void on_busy_();
-  void on_recipe_answer_(const uint8_t *frame, size_t len);
-  void on_diagnostics_(const uint8_t *frame, size_t len);
+  void on_packet_(const Packet &packet);
+  void on_answer_(const Request &request, const std::vector<uint8_t> &content);
+  void on_hello_(const std::vector<uint8_t> &content);
+  void on_state_(const MachineState &state);
+  void on_values_(uint16_t first, const std::vector<uint32_t> &values);
+  void on_display_(uint8_t operation, const uint8_t *data, size_t len);
+  void on_profile_setting_(const uint8_t *data, size_t len);
+  void on_beanadapt_(const uint8_t *data, size_t len);
+  void on_bean_active_(const uint8_t *data, size_t len);
+  void on_recipe_(const uint8_t *data, size_t len);
+  void on_user_profiles_(const uint8_t *data, size_t len);
+  void on_user_active_(const uint8_t *data, size_t len);
+  void on_favorites_(const uint8_t *data, size_t len);
+  void on_recipe_answer_(const uint8_t *data, size_t len);
   void update_pending_brew_();
   void count_beans_(uint32_t grounds);
   void publish_beans_();
   float beans_left_() const;
   void send_beans_();
-  void log_unknown_(const uint8_t *frame, size_t len);
+  void log_unknown_(uint8_t operation, const uint8_t *data, size_t len);
 
   // --- Dynamic selects ---
   void apply_user_options_();
@@ -302,12 +306,10 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // --- State ---
   GPIOPin *wlan_pin_{nullptr};
   uint32_t wlan_last_high_ms_{0};
-  bool sign_in_due_{false};
-  uint32_t last_sign_in_ms_{0};
   bool wlan_disabled_{false};
 
-  uint8_t rx_buf_[256]{};  // max frame: start byte + len (<= 0xff)
-  size_t rx_len_{0};
+  PacketParser parser_;
+  uint8_t tag_{0};
 
   Installer installer_;
   Installer::Answers answers_;
@@ -320,23 +322,26 @@ class ECAM452 : public Component, public uart::UARTDevice {
   std::string firmware_;
   bool is_empty_{false};
   bool is_silent_{true};
-  uint32_t last_frame_ms_{0};
+  uint32_t last_packet_ms_{0};
+  uint32_t last_hello_ms_{0};
   uint32_t last_look_ms_{0};
 
-  std::deque<std::vector<uint8_t>> tx_queue_;
-  uint32_t last_tx_ms_{0};
-  std::vector<uint8_t> last_forward_;  // last request for the TFT, sent again if the machine was busy
-  uint8_t busy_retries_{0};
+  std::deque<Request> requests_;  // the first one may be sent already
+  uint8_t request_tag_{0};
+  uint8_t request_tries_{0};
+  bool is_refused_busy_{false};  // it was not taken, and is sent again
+  uint32_t last_request_ms_{0};
 
-  MonitorPacket last_monitor_{};
-  uint32_t last_monitor_sig_{0xffffffff};
-  bool settings_synced_{false};  // first monitor packet seen and settings requested
+  MachineState state_{};
+  uint32_t last_state_sig_{0xffffffff};
+  bool has_state_{false};
+  bool is_stale_{true};  // the parameters have to be read
+  uint32_t changed_ms_{0};
 
   uint8_t active_brew_id_{0};  // brew started from here, the cancel target
   bool brew_seen_dispensing_{false};
   uint8_t pending_brew_id_{0};  // recipe waiting for the machine to wake up
   uint32_t pending_since_ms_{0};
-  uint32_t last_diagnostics_ms_{0};
 
   uint16_t bean_capacity_{420};
   struct BeanCount {
@@ -349,16 +354,13 @@ class ECAM452 : public Component, public uart::UARTDevice {
 
   uint32_t user_conf_{0};
   bool user_conf_known_{false};  // the other bits, such as the water filter, must not change
-  uint32_t pin_{0};              // echoed back on the STM32's PIN query after a WLAN re-enable
-  bool pin_known_{false};
-  uint32_t last_pin_reply_ms_{0};
 
   struct UserSlot {
     std::string name;  // empty for unused (placeholder) slots
     std::string favorites;
   };
   UserSlot users_[USER_SLOTS];  // index = slot - 1
-  uint8_t user_count_{0};       // configured TFT users, from a4 f0
+  uint8_t user_count_{0};       // configured TFT users, from a4
   uint8_t active_user_slot_{1};
   DynamicOptions user_options_;
   struct StoredUserNames {
@@ -386,7 +388,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   std::string pending_bean_name_;  // empty = keep the current name
   uint8_t pending_bean_b4_{0x01};
 
-  std::vector<uint16_t> logged_unknown_;  // props already logged once
+  std::vector<uint8_t> logged_unknown_;  // operations already logged once
 };
 
 }  // namespace esphome::ecam452

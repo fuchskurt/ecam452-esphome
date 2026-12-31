@@ -119,14 +119,14 @@ void ECAM452::write_recipe_from_inputs() {
   this->write_selected_recipe(this->recipe_volume_number_->state, *intensity + 1);
 }
 
-// a6 f0: d0 [len] a6 f0 [profile] [drink] [TLV body] [crc 2]. Publishes volume and intensity
+// a6: [profile] [drink] [TLV body]. Publishes volume and intensity
 // if the drink is the one selected in "Recipe: Drink", and sends a waiting change.
-void ECAM452::on_recipe_(const uint8_t *frame, size_t len) {
-  if (len < 9)
+void ECAM452::on_recipe_(const uint8_t *data, size_t len) {
+  if (len < 3)
     return;
-  const uint8_t profile = frame[4], drink = frame[5];
-  const uint8_t *begin = frame + 6;
-  const uint8_t *end = frame + len - 2;
+  const uint8_t profile = data[0], drink = data[1];
+  const uint8_t *begin = data + 2;
+  const uint8_t *end = data + len;
   bool has_coffee = false, complete = true;
   int volume = -1, intensity = -1;
   for (const uint8_t *p = begin; p < end;) {
@@ -155,26 +155,26 @@ void ECAM452::on_recipe_(const uint8_t *frame, size_t len) {
       return;
     }
     // Everything else stays as it is stored, a milk drink needs its milk and accessory.
-    std::vector<uint8_t> data = {drink, 0x00};
+    std::vector<uint8_t> recipe = {drink, 0x00};
     for (const uint8_t *p = begin; p < end;) {
       const uint8_t tag = *p++;
       const int tag_len = recipe_tag_len(tag);
       if (tag != RECIPE_TAG_RINSE) {
-        data.push_back(tag);
+        recipe.push_back(tag);
         const bool save = edit.operation == RECIPE_SAVE;
         if (save && tag == (has_coffee ? RECIPE_TAG_VOLUME : RECIPE_TAG_WATER)) {
-          data.push_back(edit.volume >> 8);
-          data.push_back(edit.volume & 0xff);
+          recipe.push_back(edit.volume >> 8);
+          recipe.push_back(edit.volume & 0xff);
         } else if (save && tag == RECIPE_TAG_INTENSITY) {
-          data.push_back(edit.intensity);
+          recipe.push_back(edit.intensity);
         } else {
-          data.insert(data.end(), p, p + tag_len);
+          recipe.insert(recipe.end(), p, p + tag_len);
         }
       }
       p += tag_len;
     }
-    data.insert(data.end(), {RECIPE_TAG_RINSE, 0x00, recipe_tail(profile, edit.operation)});
-    this->enqueue_(PROP_RECIPE, data);
+    recipe.insert(recipe.end(), {RECIPE_TAG_RINSE, 0x00, recipe_tail(profile, edit.operation)});
+    this->ask_display_(OP_RECIPE, recipe);
     this->read_recipe(profile, drink);  // confirm
     return;
   }
@@ -191,23 +191,23 @@ void ECAM452::on_recipe_(const uint8_t *frame, size_t len) {
 // TFT user profiles
 // ---------------------------------------------------------------------------
 
-// a5 f0 create / rename: [slot][count][name 20B][00][ff]. Any non-zero byte in the [00]
-// position corrupts the record and the STM32 resets the profile to its factory default.
+// a5 create / rename: [slot][count][name 20B][00][ff]. Any non-zero byte in the [00]
+// position corrupts the record and the TFT resets the profile to its factory default.
 void ECAM452::create_profile(uint8_t slot, const std::string &name, uint8_t total) {
   std::vector<uint8_t> data = {slot, total};
   utf16be_encode(data, name, USER_NAME_BYTES);
   data.push_back(0x00);
   data.push_back(0xff);
-  this->send_frame_(PROP_USER_WRITE, data);
+  this->ask_display_(OP_USER_WRITE, data);
 }
 
-// a5 f0 delete: [slot][count][zeros 20B][ff][00].
+// a5 delete: [slot][count][zeros 20B][ff][00].
 void ECAM452::delete_profile(uint8_t slot, uint8_t total) {
   std::vector<uint8_t> data = {slot, total};
   data.insert(data.end(), USER_NAME_BYTES, 0x00);
   data.push_back(0xff);
   data.push_back(0x00);
-  this->send_frame_(PROP_USER_WRITE, data);
+  this->ask_display_(OP_USER_WRITE, data);
 }
 
 void ECAM452::set_user_profile_name(uint8_t slot, const std::string &name) {
@@ -216,7 +216,7 @@ void ECAM452::set_user_profile_name(uint8_t slot, const std::string &name) {
   this->create_profile(slot, name, this->user_count_ ? this->user_count_ : slot);
 }
 
-// The machine pushes a4 f0 after a create, which updates the dropdown.
+// The machine pushes a4 after a create, which updates the dropdown.
 void ECAM452::create_user_profile(const std::string &name) {
   if (name.empty())
     return;
@@ -237,9 +237,9 @@ void ECAM452::select_user_position(size_t pos) {
     this->switch_profile(this->user_options_.slots[pos]);
 }
 
-// a4 f0 request: [start slot][count].
+// a4 request: [start slot][count].
 void ECAM452::read_user_profiles_() {
-  this->enqueue_(PROP_USER_LIST, {0x01, this->user_count_ ? this->user_count_ : USER_SLOTS});
+  this->ask_display_(OP_USER_LIST, {0x01, this->user_count_ ? this->user_count_ : USER_SLOTS});
 }
 
 // Lists only created profiles; placeholder slots have an empty name.
@@ -272,18 +272,18 @@ void ECAM452::save_user_names_() {
   this->user_names_pref_.save(&stored);
 }
 
-// a4 f0: d0 [len] a4 f0 [start slot] [user count] [22-byte records] [crc 2]. Records are for
+// a4: [start slot] [user count] [22-byte records]. Records are for
 // consecutive slots from the start slot; each is [name 20B][icon][cup]. The count byte
 // is the total number of users, not the number of records.
-void ECAM452::on_user_profiles_(const uint8_t *frame, size_t len) {
-  if (len < 8)
+void ECAM452::on_user_profiles_(const uint8_t *data, size_t len) {
+  if (len < 2)
     return;
-  const uint8_t start = frame[4];
-  this->user_count_ = frame[5];
-  const size_t records = (len - 8) / USER_RECORD_BYTES;
+  const uint8_t start = data[0];
+  this->user_count_ = data[1];
+  const size_t records = (len - 2) / USER_RECORD_BYTES;
   bool changed = false;
   for (size_t r = 0; r < records; r++) {
-    const uint8_t *rec = frame + 6 + r * USER_RECORD_BYTES;
+    const uint8_t *rec = data + 2 + r * USER_RECORD_BYTES;
     const size_t slot = start + r;
     if (slot < 1 || slot > USER_SLOTS)
       continue;
@@ -301,27 +301,27 @@ void ECAM452::on_user_profiles_(const uint8_t *frame, size_t len) {
              this->users_[2].name.c_str(), this->users_[3].name.c_str());
     this->apply_user_options_();
   }
-  // The active user comes from a9 f0 and 95 f0.
+  // The active user comes from a9 and 95.
   this->publish_user_active_(this->active_user_slot_);
 }
 
-// a9 f0: d0 07 a9 f0 [slot] [00] [crc 2]
-void ECAM452::on_user_active_(const uint8_t *frame, size_t len) {
-  if (len < 6)
+// a9: [slot] [00]
+void ECAM452::on_user_active_(const uint8_t *data, size_t len) {
+  if (len < 1)
     return;
-  const uint8_t slot = frame[4];
+  const uint8_t slot = data[0];
   if (slot >= 1 && slot <= USER_SLOTS) {
     this->active_user_slot_ = slot;
     this->publish_user_active_(slot);
   }
 }
 
-// 95 f0 at 0x03ee: active TFT user, 0-based. Not the BeanAdapt profile.
-void ECAM452::on_profile_setting_(const uint8_t *frame, size_t len) {
-  if (len < 12)
+// 95 at 0x03ee: [address 2] [value 4], the active TFT user, 0-based. Not the BeanAdapt profile.
+void ECAM452::on_profile_setting_(const uint8_t *data, size_t len) {
+  if (len < 6)
     return;
-  const uint32_t value = be32(frame + 6);
-  if (be16(frame + 4) == ADDR_ACTIVE_USER && value < USER_SLOTS) {
+  const uint32_t value = be32(data + 2);
+  if (be16(data) == ADDR_ACTIVE_USER && value < USER_SLOTS) {
     this->active_user_slot_ = value + 1;
     this->publish_user_active_(this->active_user_slot_);
   }
@@ -331,7 +331,7 @@ void ECAM452::on_profile_setting_(const uint8_t *frame, size_t len) {
 // Favourites
 // ---------------------------------------------------------------------------
 
-// ad f0: [profile][11 drink ids, 0 = empty].
+// ad: [profile][11 drink ids, 0 = empty].
 void ECAM452::write_favorites(uint8_t profile, const std::vector<uint8_t> &drinks) {
   if (profile < 1 || profile > USER_SLOTS || drinks.size() > FAV_MAX)
     return;
@@ -344,7 +344,7 @@ void ECAM452::write_favorites(uint8_t profile, const std::vector<uint8_t> &drink
     data.push_back(id);
   }
   data.resize(1 + FAV_MAX, 0x00);
-  this->enqueue_(PROP_FAVORITES_WRITE, data);
+  this->ask_display_(OP_FAVORITES_WRITE, data);
   this->read_favorites_(profile);
 }
 
@@ -353,16 +353,16 @@ void ECAM452::read_all_favorites_() {
     this->read_favorites_(profile);
 }
 
-// ac f0: d0 [len] ac f0 [profile] [drink ids, 0 = empty] [crc 2]
-void ECAM452::on_favorites_(const uint8_t *frame, size_t len) {
-  if (len < 6)
+// ac: [profile] [drink ids, 0 = empty]
+void ECAM452::on_favorites_(const uint8_t *data, size_t len) {
+  if (len < 1)
     return;
-  const uint8_t profile = frame[4];
+  const uint8_t profile = data[0];
   std::string list;
-  for (size_t i = 5; i + 2 < len; i++) {
-    if (frame[i] == 0)
+  for (size_t i = 1; i < len; i++) {
+    if (data[i] == 0)
       continue;
-    const BrewCmd *cmd = find_brew(frame[i]);
+    const BrewCmd *cmd = find_brew(data[i]);
     std::string name = cmd != nullptr ? cmd->name : "?";
     std::replace(name.begin(), name.end(), '_', ' ');
     if (!list.empty())
@@ -390,12 +390,12 @@ void ECAM452::on_favorites_(const uint8_t *frame, size_t len) {
 // BeanAdapt
 // ---------------------------------------------------------------------------
 
-// bb f0: [slot][name 40B][B0][B1][B2][B3=0][B4]
+// bb: [slot][name 40B][B0][B1][B2][B3=0][B4]
 void ECAM452::write_beanadapt(uint8_t slot, const std::string &name, uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b4) {
   std::vector<uint8_t> data = {slot};
   utf16be_encode(data, name, BEAN_NAME_BYTES);
   data.insert(data.end(), {b0, b1, b2, 0x00, b4});
-  this->send_frame_(PROP_BEAN_WRITE, data);
+  this->ask_display_(OP_BEAN_WRITE, data);
 }
 
 // Rename and delete keep B0-B2, so the slot is read first and written in on_beanadapt_().
@@ -521,20 +521,20 @@ void ECAM452::publish_bean_active_(uint8_t slot) {
     publish_select_index(this->beanadapt_select_, pos);
 }
 
-// ba f0: d0 34 ba f0 [slot] [name 40B] [B0..B5] [crc 2]
+// ba: [slot] [name 40B] [B0..B5]
 //
 // A profile switch on the TFT only shows up in the B5 active flag. Some machines leave B5 set
 // on several profiles, so the dropdown follows a B5 0 -> 1 transition, or a single set flag
 // once every slot has been read.
-void ECAM452::on_beanadapt_(const uint8_t *frame, size_t len) {
-  if (len < 4 + 1 + BEAN_NAME_BYTES + 6 + 2)
+void ECAM452::on_beanadapt_(const uint8_t *data, size_t len) {
+  if (len < 1 + BEAN_NAME_BYTES + 6)
     return;
-  const uint8_t slot = frame[4];
+  const uint8_t slot = data[0];
   if (slot >= BEAN_SLOTS)
     return;
-  const uint8_t *flags = frame + 5 + BEAN_NAME_BYTES;
+  const uint8_t *flags = data + 1 + BEAN_NAME_BYTES;
   BeanSlot &bean = this->beans_[slot];
-  bean.name = utf16be_decode(frame + 5, BEAN_NAME_BYTES);
+  bean.name = utf16be_decode(data + 1, BEAN_NAME_BYTES);
   bean.b0 = flags[0];
   bean.b1 = flags[1];
   bean.b2 = flags[2];
@@ -571,10 +571,10 @@ void ECAM452::on_beanadapt_(const uint8_t *frame, size_t len) {
     this->publish_bean_active_(active_slot);
 }
 
-// b9 f0: d0 07 b9 f0 [slot] [00] [crc 2]. Sent on connect and when we switch the profile.
-void ECAM452::on_bean_active_(const uint8_t *frame, size_t len) {
-  if (len >= 6)
-    this->publish_bean_active_(frame[4]);
+// b9: [slot] [00]. Sent on connect and when we switch the profile.
+void ECAM452::on_bean_active_(const uint8_t *data, size_t len) {
+  if (len >= 1)
+    this->publish_bean_active_(data[0]);
 }
 
 }  // namespace esphome::ecam452

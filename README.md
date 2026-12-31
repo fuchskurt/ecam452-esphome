@@ -7,14 +7,14 @@ to the machine's STM32 over UART. Everything runs locally in Home Assistant, wit
 no cloud account or De'Longhi app: brew any drink, read the machine state, edit
 recipes, manage profiles and track the maintenance counters.
 
-The UART protocol is documented in [PROTOCOL.md](PROTOCOL.md).
+The power board needs [our own firmware](https://github.com/fuchskurt/ecam452_rust). The UART protocol is documented in
+[PROTOCOL.md](PROTOCOL.md).
 
 ## Hardware
 
 - Board: ESP32-C6 (e.g. ESP32-C6-Zero or esp32-c6-devkitc-1)
 - Connector: J1A, 8-pin machine-pin socket, 2.54 mm pitch
-- Link: UART 500000 8N1 at 3.3 V. The original firmware of the power board has 115200 baud and does not work with this
-  version
+- Link: UART 500000 8N1 at 3.3 V
 
 | J1A pin | Signal   | ESP32-C6                 | Notes                          |
 | ------- | -------- | ------------------------ | ------------------------------ |
@@ -87,10 +87,10 @@ Names use a `Group: Name` prefix so related entities sort together.
   Assistant water dashboard), water for black coffee, for coffee with milk and for milk steam,
   Grounds Bin Counter Level, BeanAdapt recommended grind, Machine Serial, WiFi State (TFT).
 
-The first four groups come from the diagnostics packet, once per second while a program runs and
-every 5 s otherwise. Only changes are sent to Home Assistant.
+The first four groups come from the state of the machine, which arrives with every change and once per second. Only changes are sent to
+Home Assistant.
 
-Undecoded UART frames are logged once per prop code.
+Undecoded operations of the display are logged once each.
 
 ### Brew interlocks
 
@@ -110,8 +110,7 @@ Beans Low turns on below 50 g. Set `bean_capacity` to the grams of a full hopper
 counts as beans. When a drink stopped without beans, Beans Left is 0 until the next coffee, which counts
 as a refill.
 
-With our own firmware of the power board the display shows a message, too, while the beans are low.
-It comes back after every drink.
+The display shows a message, too, while the beans are low. It comes back after every drink.
 
 ### Firmware of the power board
 
@@ -128,11 +127,13 @@ within 30 s. The ESP32 needs a supply of its own for that, for example USB with 
 The power board needs the loader, which a probe writes once. `cargo make ota` in the repository of the firmware writes the file, if both
 repositories are beside each other. Another file replaces it with `file: firmware.update` in the `update:` block, next to the YAML file.
 
-`components/ecam452/installer.h` runs on a PC against a model of the loader:
+The packets and the installation run on a PC, too:
 
 ```bash
 g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/installer_test.cpp -o installer_test
 ./installer_test components/ecam452/firmware.update
+g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/packet_test.cpp -o packet_test
+./packet_test
 ```
 
 ### Advanced
@@ -179,7 +180,8 @@ components/ecam452/
   *.py                     entity platforms (sensor, select, button, ...)
   ecam452.h / .cpp         hub: UART I/O, polling, brewing, machine state
   ecam452_profiles.cpp     recipes, user profiles, favourites, BeanAdapt
-  ecam452_protocol.h/.cpp  framing, CRC, brew table, packet decoding
+  ecam452_protocol.h/.cpp  requests, brew table, state of the machine
+  packet.h                 packets of the power board
   installer.h              protocol of the loader of the power board
   firmware_update.h/.cpp   update entity
   ecam452_entities.h/.cpp  select / switch / button / number / text classes
