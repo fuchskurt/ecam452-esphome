@@ -56,12 +56,16 @@ Names use a `Group: Name` prefix so related entities sort together.
 
 **Controls**
 
-- Power (toggle) and Cancel Brew.
+- Power as a switch, for schedules and voice assistants, and as a button that toggles. Cancel Brew.
 - One button per drink, grouped as `Cold Brew:`, `Coffee:`, `Hot Milk:`,
   `Cold Milk:` and `Water:`.
 - Status: Brew Progress, Machine State, Attached Accessory, Water Level, Machine
   Warnings, Favorite Drinks, Brewing, Ready to Brew, Grounds Container Full, Descaling Due,
   Filter Used Up, Beans Empty, Machine Fault.
+- Brew Phase: grinding, pressing, pre-infusion, extraction, dripping and ejecting.
+- Last Request: what became of the last button press, such as a drink that was sent, waits or was refused with the reason. It is
+  `None` again after a minute.
+- Waiting For You and Waiting For: a program such as the descaling stands still until the user does what the text says.
 - Levels: Descale Level, Filter Level, Grounds Container Level.
 
 **Configuration**
@@ -76,9 +80,10 @@ Names use a `Group: Name` prefix so related entities sort together.
 
 **Diagnostic**
 
-- Boiler: temperature, target, Heater Level, Heater Power, Heater.
+- Boiler: temperature, target, Heater Level, Heater Power, Heater. Below 3 % they show no power: the ready machine keeps its heat with
+  short pulses.
 - Water: Water Flow, Dispensed Water, Water Left, Pump, Boiler Valve, Outlet Valve.
-- Brew unit and grinder: position, motor, Grinder, Puck Thickness and the wanted one.
+- Brew unit and grinder: position, motor, Grinder, Puck Thickness and the wanted one, Last Dose in grams, Last Extraction Time.
 - Mains Voltage and Frequency, Time Until Off, Last Fault, Reset Cause.
 - Lifetime counters: all drinks, coffees with milk, black coffees, each usual drink, iced coffees, cold brews, drinks to go, cups by
   user profile. A drink to go counts as the drink, too.
@@ -97,7 +102,7 @@ Undecoded operations of the display are logged once each.
 
 ### Brew interlocks
 
-A drink is refused (and the reason logged) when the machine is busy, the water tank or the
+A drink is refused, with the reason in Last Request, when the machine is busy, the water tank or the
 grounds container is missing, the water is empty, the grounds container is full, or the drink needs an accessory
 that is not attached: hot milk drinks need the hot milk carafe, iced drinks and
 the `Cold Brew:` latte/cappuccino drinks the cold milk carafe, and hot water, tea
@@ -108,9 +113,8 @@ carafe needs cleaning.
 
 The machine has no sensor for its beans. Beans Empty turns on only when a drink stops because the
 puck is too thin. Beans Left is calculated: press Beans Refilled after filling the hopper up, then
-every puck is subtracted, 0.237 g for each encoder edge of its thickness, as the machine calculates.
-Beans Low turns on below 50 g. Set `bean_capacity` to the grams of a full hopper. Ground coffee
-counts as beans. When a drink stopped without beans, Beans Left is 0 until the next coffee, which counts
+the coffee from the grinder is subtracted, as the machine counts it.
+Beans Low turns on below 50 g. Set `bean_capacity` to the grams of a full hopper. When a drink stopped without beans, Beans Left is 0 until the next coffee, which counts
 as a refill.
 
 The display shows a message, too, while the beans are low. It comes back after every drink.

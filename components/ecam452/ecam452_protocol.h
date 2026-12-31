@@ -102,16 +102,16 @@ static constexpr float ML_PER_STEAM_PULSE = 1.0f / 9.0f;
 static constexpr float ML_PER_PULSE_TOTAL = 0.4f;
 // Counter at which the grounds container is full (0x0065).
 static constexpr float GROUNDS_FULL = 562.0f;
-// The machine sets the counter to this value to call the container full.
-static constexpr uint32_t GROUNDS_FORCED = 563;
-// Most that one puck adds to the counter.
-static constexpr uint32_t PUCK_MAX = 90;
 // The machine calculates with this mass of ground coffee per edge of thickness.
 static constexpr float GRAMS_PER_EDGE = 0.237f;
 // The beans are low from here on.
 static constexpr float BEANS_LOW_GRAMS = 50.0f;
-// Thickness from which a puck has got coffee.
-static constexpr uint32_t PUCK_MIN = 10;
+// Sub-state in which the main water of a coffee flows.
+static constexpr uint8_t PHASE_EXTRACTION = 11;
+// Coffee in 0.1 g from which a puck shows that there are beans.
+static constexpr uint32_t GROUND_MIN = 24;
+// The ready machine keeps its heat with less than this power in percent.
+static constexpr uint8_t HEATER_LEAST = 3;
 
 // Accessory on the dispensing port.
 static constexpr uint8_t ACC_ANY = 0x00;
@@ -208,6 +208,7 @@ struct MachineState {
   // Loads that are on.
   bool motor_up{false}, motor_home{false}, heater{false}, pump{false}, grinder{false}, valve_boiler{false},
       valve_outlet{false};
+  bool is_supplied{false};       // the TFT has power
   uint32_t digest{0};            // differs after a change of a parameter
   uint8_t heater_level{0};       // percent of the full power
   uint8_t frequency{0};          // Hz, 0 = no mains
@@ -219,6 +220,7 @@ struct MachineState {
   uint16_t volume{0};            // ml of the current or last pump job
   uint16_t water_left{0};        // ml above the low mark of the tank
   uint16_t until_off{0};         // s, 0 in standby
+  uint8_t question{0};           // what the program waits for, 0 = nothing
 
   bool has(uint32_t alarm) const { return (this->alarms & alarm) != 0; }
   bool water_empty() const { return this->has(ALARM_WATER_EMPTY); }
@@ -226,6 +228,7 @@ struct MachineState {
   bool milk_clean_required() const { return this->has(ALARM_MILK_CLEAN); }
   // Every kind of standby: just turned off, dozing, or with the tank taken out.
   bool is_standby() const { return this->op_type == STATE_STANDBY; }
+  bool is_on() const { return !this->is_standby() && this->op_type != STATE_TURNING_OFF; }
   // Heated and at the drink menu.
   bool is_idle() const { return this->op_type == STATE_COFFEE && this->sub_state == 0 && this->progress == 0; }
   bool is_ready_to_brew() const { return this->is_idle() && !this->tank_missing && !this->water_empty(); }
@@ -240,6 +243,10 @@ struct MachineState {
 // False for a content that is too short.
 bool parse_state(const std::vector<uint8_t> &content, MachineState &out);
 const char *state_name(const MachineState &p);
+// The part of a drink that is made, "None" without a drink.
+const char *phase_name(const MachineState &p);
+// What the user has to do, "Nothing" while no program waits.
+const char *question_text(uint8_t question);
 const char *accessory_name(uint8_t accessory);
 std::string fault_text(uint8_t code);
 std::string reset_text(uint8_t cause);

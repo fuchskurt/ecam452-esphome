@@ -64,7 +64,7 @@ The loader of the power board has [packets of its own](https://github.com/fuchsk
 | 8      | alarms 4: `0x04` radio module, `0x20` settings memory                     |
 | 9      | fault code, else the last one                                             |
 | 10     | loads: `0x01` motor up, `0x02` motor home, `0x04` heater, `0x08` pump, `0x10` grinder, `0x40` boiler valve, `0x80` outlet valve |
-| 11     | `0x01` valve 3, `0x80` auxiliary supply                                   |
+| 11     | `0x80` auxiliary supply                                                   |
 | 12-15  | number that differs after a change of a parameter. The component then reads them again |
 | 16     | power of the heater in %, full power is V² / 37.8 ohms                    |
 | 17     | mains frequency in Hz, 0 without mains                                    |
@@ -76,6 +76,7 @@ The loader of the power board has [packets of its own](https://github.com/fuchsk
 | 29-30  | water of the current or last pump job in ml                               |
 | 31-32  | water above the low mark in ml                                            |
 | 33-34  | seconds until auto-off                                                    |
+| 35     | what the program waits for: 0 nothing, 1 a confirmation, 2 fresh water in the tank, 3 an empty tank, 4 an empty cup, 5 no cup, 6 a full tank and an empty grounds container, 7 coffee, 8 a look at the brew unit behind the tank, 9 tank, grounds container or accessory in its place. Absent in older firmware |
 
 | state  | meaning                                | state  | meaning                      |
 | ------ | -------------------------------------- | ------ | ---------------------------- |

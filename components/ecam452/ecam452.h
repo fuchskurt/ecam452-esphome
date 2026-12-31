@@ -124,6 +124,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_SENSOR(puck_thickness)
   SUB_SENSOR(puck_thickness_wanted)
   SUB_SENSOR(until_off)
+  SUB_SENSOR(last_dose)
+  SUB_SENSOR(last_extraction_time)
   SUB_TEXT_SENSOR(machine_state)
   SUB_TEXT_SENSOR(accessory)
   SUB_TEXT_SENSOR(water_level)
@@ -133,6 +135,9 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_TEXT_SENSOR(wifi_state)
   SUB_TEXT_SENSOR(last_fault)
   SUB_TEXT_SENSOR(reset_cause)
+  SUB_TEXT_SENSOR(last_request)
+  SUB_TEXT_SENSOR(brew_phase)
+  SUB_TEXT_SENSOR(waiting_for)
   SUB_BINARY_SENSOR(brewing)
   SUB_BINARY_SENSOR(ready)
   SUB_BINARY_SENSOR(grounds_full)
@@ -152,6 +157,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_BINARY_SENSOR(brew_unit_motor)
   SUB_BINARY_SENSOR(boiler_valve)
   SUB_BINARY_SENSOR(outlet_valve)
+  SUB_BINARY_SENSOR(waiting)
   SUB_SELECT(temperature)
   SUB_SELECT(auto_off)
   SUB_SELECT(water_hardness)
@@ -163,6 +169,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_SELECT(bean_taste)
   SUB_SWITCH(energy_saving)
   SUB_SWITCH(beep)
+  SUB_SWITCH(power)
   SUB_NUMBER(recipe_volume)
   SUB_NUMBER(bean_grind)
 
@@ -173,6 +180,9 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void power_off() { this->ask_(Kind::POWER, {0}, Rank::URGENT); }
   // Turn a machine in any kind of standby on, otherwise turn it off.
   void power_toggle();
+
+  // Show and log what became of a request of the user. It is forgotten after a while, so that the same text shows again.
+  void tell_request(const std::string &text);
 
   // The hopper was filled up: count its beans from the capacity down again.
   void beans_refilled();
@@ -315,7 +325,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void on_favorites_(const uint8_t *data, size_t len);
   void on_recipe_answer_(const uint8_t *data, size_t len);
   void update_pending_brew_();
-  void count_beans_(uint32_t grounds);
+  void count_beans_(uint32_t ground);
+  void time_extraction_(const MachineState &next);
   void publish_beans_();
   float beans_left_() const;
   void send_beans_();
@@ -371,11 +382,12 @@ class ECAM452 : public Component, public uart::UARTDevice {
   bool brew_seen_dispensing_{false};
   uint8_t pending_brew_id_{0};  // recipe waiting for the machine to wake up
   uint32_t pending_since_ms_{0};
+  uint32_t extraction_ms_{0};  // its start, 0 = none
 
   uint16_t bean_capacity_{420};
   struct BeanCount {
-    uint32_t grounds;  // grounds counter that is already counted
-    uint32_t edges;    // thickness of all pucks since the refill
+    uint32_t ground;   // counter of the coffee from the grinder that is already counted, in 0.1 g
+    uint32_t used;     // coffee since the refill in 0.1 g
     bool known;        // the machine has reported its counter
     bool empty;        // a drink stopped because there were no beans
   } bean_count_{};

@@ -19,6 +19,16 @@ TYPES = {
     "warnings": text_sensor.text_sensor_schema(
         icon="mdi:alert-circle",
     ),
+    # What became of the last button press or call, "None" after a minute.
+    "last_request": text_sensor.text_sensor_schema(
+        icon="mdi:message-reply-text",
+    ),
+    "brew_phase": text_sensor.text_sensor_schema(
+        icon="mdi:progress-clock",
+    ),
+    "waiting_for": text_sensor.text_sensor_schema(
+        icon="mdi:account-clock",
+    ),
     "favorites": text_sensor.text_sensor_schema(
         icon="mdi:star",
     ),

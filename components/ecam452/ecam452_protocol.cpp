@@ -140,6 +140,7 @@ bool parse_state(const std::vector<uint8_t> &content, MachineState &out) {
   out.grinder = d[10] & 0x10;
   out.valve_boiler = d[10] & 0x40;
   out.valve_outlet = d[10] & 0x80;
+  out.is_supplied = d[11] & 0x80;
   out.digest = le32(d + 12);
   out.heater_level = d[16];
   out.frequency = d[17];
@@ -153,6 +154,7 @@ bool parse_state(const std::vector<uint8_t> &content, MachineState &out) {
   out.volume = le16(d + 29);
   out.water_left = le16(d + 31);
   out.until_off = le16(d + 33);
+  out.question = content.size() > 35 ? d[35] : 0;  // older firmware does not tell it
   return true;
 }
 
@@ -194,6 +196,65 @@ const char *state_name(const MachineState &p) {
       return "factory reset";
     default:
       return "unknown";
+  }
+}
+
+const char *phase_name(const MachineState &p) {
+  switch (p.op_type) {
+    case STATE_COFFEE:
+      break;
+    case STATE_COLD_RINSE:
+    case STATE_HOT_RINSE:
+      return "Rinsing";
+    case STATE_MILK:
+    case STATE_STEAM:
+      return "Milk";
+    case STATE_WATER:
+      return "Water";
+    default:
+      return "None";
+  }
+  if (p.is_idle())
+    return "None";
+  if (p.sub_state <= 3)
+    return "Preparing";
+  if (p.sub_state == 4)
+    return "Grinding";
+  if (p.sub_state <= 7)
+    return "Pressing";
+  if (p.sub_state <= 10)
+    return "Pre-infusion";
+  if (p.sub_state == PHASE_EXTRACTION)
+    return "Extraction";
+  if (p.sub_state <= 13)
+    return "Dripping";
+  if (p.sub_state == 14)
+    return "Ejecting";
+  return p.sub_state >= 120 ? "Water" : "Waiting";
+}
+
+const char *question_text(uint8_t question) {
+  switch (question) {
+    case 0:
+      return "Nothing";
+    case 2:
+      return "Fill the tank with fresh water";
+    case 3:
+      return "Empty the water tank";
+    case 4:
+      return "Place an empty cup";
+    case 5:
+      return "Take the cup away";
+    case 6:
+      return "Fill the tank and empty the grounds container";
+    case 7:
+      return "Add beans or ground coffee";
+    case 8:
+      return "Take the tank out and check the brew unit";
+    case 9:
+      return "Put tank, grounds container and accessory back";
+    default:
+      return "Confirm on the display";
   }
 }
 

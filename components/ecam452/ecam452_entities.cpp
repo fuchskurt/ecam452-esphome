@@ -62,6 +62,14 @@ void ECAM452Switch::write_state(bool state) {
     case SwitchType::BEEP:
       this->parent_->set_beep(state);
       break;
+    case SwitchType::POWER:
+      // The state follows the machine.
+      if (state) {
+        this->parent_->power_on();
+      } else {
+        this->parent_->power_off();
+      }
+      return;
   }
   this->publish_state(state);
 }

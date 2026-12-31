@@ -41,6 +41,8 @@ static constexpr uint32_t BEANS_INTERVAL_MS = 30000;      // the power board for
 static constexpr uint32_t DISPLAY_INTERVAL_MS = 15000;
 static constexpr uint32_t PROFILES_INTERVAL_MS = 15 * 60 * 1000;
 static constexpr uint32_t WAKE_TIMEOUT_MS = 120000;       // standby -> ready, with heating and rinse
+static constexpr uint32_t REQUEST_SHOWN_MS = 60000;
+static constexpr uint32_t TFT_START_MS = 3000;            // until the TFT answers after its supply came on
 static constexpr uint32_t SETTLE_MS = 500;                // changed parameters are read together
 static constexpr uint32_t WLAN_OFF_HOLD_MS = 3000;        // keep a short EN-Pin pulse visible
 // The TFT has 500 ms for its answer, everything else is answered at once.
@@ -132,13 +134,20 @@ void ECAM452::setup() {
   this->install_pref_ = global_preferences->make_preference<bool>(0xECA45204);
   if (!this->install_pref_.load(&this->is_install_waiting_))
     this->is_install_waiting_ = false;
-  this->bean_count_pref_ = global_preferences->make_preference<BeanCount>(0xECA45203);
-  if (!this->bean_count_pref_.load(&this->bean_count_))
-    this->bean_count_ = {};
+  this->bean_count_pref_ = global_preferences->make_preference<BeanCount>(0xECA45205);
+  if (!this->bean_count_pref_.load(&this->bean_count_)) {
+    // Before, the thickness of the pucks was counted, with 0.237 g for each edge.
+    auto old = global_preferences->make_preference<BeanCount>(0xECA45203);
+    if (!old.load(&this->bean_count_))
+      this->bean_count_ = {};
+    this->bean_count_.used = this->bean_count_.used * 237 / 100;
+    this->bean_count_.known = false;
+  }
   this->publish_beans_();
   this->apply_user_options_();
   this->apply_bean_options_();
   publish(this->wifi_state_text_sensor_, this->wlan_disabled_ ? "Disabled" : "Enabled");
+  publish(this->last_request_text_sensor_, "None");
 
   this->set_interval("keepalive", KEEPALIVE_INTERVAL_MS, [this] { this->send_keepalive_(); });
   // The hello tells a start of the power board that was too short to be noticed.
@@ -247,7 +256,7 @@ void ECAM452::ask_(Kind kind, std::vector<uint8_t> content, Rank rank) {
   // Nobody listens.
   if (this->is_installing() || this->is_silent_) {
     if (rank == Rank::URGENT)
-      ESP_LOGW(TAG, "The power board does not answer");
+      this->tell_request("Failed: the machine does not answer");
     return;
   }
   // The first one may be sent already.
@@ -287,6 +296,8 @@ void ECAM452::run_requests_() {
   if (this->request_tries_ >= REQUEST_TRIES || (this->request_tries_ > 0 && is_drink && !this->is_refused_busy_)) {
     ESP_LOGW(TAG, "No answer to a request of kind %u, operation %02x", static_cast<unsigned>(request.kind),
              request.content.empty() ? 0 : request.content[0]);
+    if (request.rank == Rank::URGENT)
+      this->tell_request("Failed: the machine does not answer");
     this->end_request_();
     return;
   }
@@ -358,42 +369,43 @@ void ECAM452::brew(uint8_t drink_id) {
     ESP_LOGW(TAG, "Unknown drink id 0x%02x", drink_id);
     return;
   }
+  const std::string name = find_brew(drink_id)->name;
   // Refuse up front what the STM32 would reject anyway.
   const MachineState &m = this->state_;
   if (m.tank_missing || m.container_missing || m.water_empty() || m.grounds_full()) {
-    ESP_LOGW(TAG, "Brew 0x%02x blocked: %s", drink_id,
-             m.tank_missing        ? "water tank missing"
-             : m.container_missing ? "grounds container missing"
-             : m.water_empty()     ? "water empty"
-                                   : "grounds container full");
+    this->tell_request(name + " refused: " +
+                       (m.tank_missing        ? "water tank missing"
+                        : m.container_missing ? "grounds container missing"
+                        : m.water_empty()     ? "water empty"
+                                              : "grounds container full"));
     return;
   }
   const uint8_t accessory = required_accessory(drink_id);
   if (accessory != ACC_ANY && m.accessory != accessory) {
-    ESP_LOGW(TAG, "Brew 0x%02x blocked: needs %s, attached: %s", drink_id, accessory_name(accessory),
-             accessory_name(m.accessory));
+    this->tell_request(name + " refused: needs " + accessory_name(accessory) + ", attached: " +
+                       accessory_name(m.accessory));
     return;
   }
   if (accessory == ACC_HOT_MILK && m.milk_clean_required()) {
-    ESP_LOGW(TAG, "Brew 0x%02x blocked: milk carafe needs cleaning", drink_id);
+    this->tell_request(name + " refused: milk carafe needs cleaning");
     return;
   }
 
   const bool standby = m.is_standby();
   if (!m.is_ready_to_brew() && !standby && m.op_type != STATE_TURNING_ON) {
-    ESP_LOGW(TAG, "Brew 0x%02x blocked: the machine is busy (%s)", drink_id, state_name(m));
+    this->tell_request(name + " refused: the machine is busy (" + state_name(m) + ")");
     return;
   }
   this->active_brew_id_ = drink_id;
   this->brew_seen_dispensing_ = false;
   this->pending_brew_id_ = 0;
   if (m.is_ready_to_brew()) {
-    ESP_LOGI(TAG, "Brew 0x%02x: ready, sending recipe", drink_id);
+    this->tell_request(name + " sent");
     this->send_brew_recipe_(drink_id);
     return;
   }
   // The recipe follows as soon as the machine is ready.
-  ESP_LOGI(TAG, "Brew 0x%02x: waiting for the machine (%s)", drink_id, state_name(m));
+  this->tell_request(name + " waits until the machine is ready");
   if (standby)
     this->power_on();
   this->pending_brew_id_ = drink_id;
@@ -413,11 +425,17 @@ void ECAM452::cancel() {
   // The cancel request is derived from the brew request, so only a brew started here can be cancelled.
   const BrewCmd *cmd = find_brew(this->active_brew_id_);
   if (cmd == nullptr) {
-    ESP_LOGW(TAG, "Cancel: no brew started from here");
+    this->tell_request("Cancel refused: no drink was started from here");
     return;
   }
   // The brew counts until the TFT has accepted this, or until it ends, so that the button works again.
   this->ask_display_(OP_RECIPE, brew_data(*cmd, this->active_user_slot_, true), Rank::URGENT);
+}
+
+void ECAM452::tell_request(const std::string &text) {
+  ESP_LOGI(TAG, "%s", text.c_str());
+  publish(this->last_request_text_sensor_, text);
+  this->set_timeout("request", REQUEST_SHOWN_MS, [this] { publish(this->last_request_text_sensor_, "None"); });
 }
 
 void ECAM452::power_toggle() {
@@ -438,10 +456,11 @@ void ECAM452::update_pending_brew_() {
   if (this->pending_brew_id_ == 0)
     return;
   if (this->state_.is_ready_to_brew()) {
+    this->tell_request(std::string(find_brew(this->pending_brew_id_)->name) + " sent");
     this->send_brew_recipe_(this->pending_brew_id_);
     this->pending_brew_id_ = 0;
   } else if (millis() - this->pending_since_ms_ >= WAKE_TIMEOUT_MS) {
-    ESP_LOGW(TAG, "Brew 0x%02x given up: the machine did not get ready", this->pending_brew_id_);
+    this->tell_request(std::string(find_brew(this->pending_brew_id_)->name) + " given up: the machine did not get ready");
     this->pending_brew_id_ = 0;
     this->active_brew_id_ = 0;
   }
@@ -454,7 +473,7 @@ void ECAM452::update_pending_brew_() {
 bool ECAM452::idle_for_poll_() const {
   if (!this->has_state_ || this->is_silent_ || this->pending_brew_id_ != 0)
     return false;
-  return !this->state_.is_dispensing();
+  return this->state_.is_supplied && !this->state_.is_dispensing();
 }
 
 void ECAM452::read_parameters_() {
@@ -544,7 +563,7 @@ void ECAM452::on_answer_(const Request &request, const std::vector<uint8_t> &con
   if (content.empty() || content.back() == static_cast<uint8_t>(Outcome::DONE))
     return;
   if (request.kind == Kind::POWER) {
-    ESP_LOGW(TAG, "Power refused: allow remote control in the settings of the machine");
+    this->tell_request("Power refused: allow remote control in the settings of the machine");
   } else {
     ESP_LOGW(TAG, "Request of kind %u refused", static_cast<unsigned>(request.kind));
   }
@@ -605,6 +624,14 @@ void ECAM452::on_state_(const MachineState &p) {
     this->is_stale_ = true;
     this->changed_ms_ = millis();
   }
+  this->time_extraction_(p);
+  // What was changed before is unknown while the TFT sleeps.
+  if (this->has_state_ && p.is_supplied && !this->state_.is_supplied) {
+    this->set_timeout("display", TFT_START_MS, [this] {
+      this->read_display_();
+      this->read_profiles_();
+    });
+  }
   this->state_ = p;
   if (!this->has_state_) {
     this->has_state_ = true;
@@ -635,6 +662,12 @@ void ECAM452::on_state_(const MachineState &p) {
 
   publish(this->machine_state_text_sensor_, state_name(p));
   publish(this->accessory_text_sensor_, accessory_name(p.accessory));
+  publish(this->brew_phase_text_sensor_, phase_name(p));
+  publish(this->waiting_for_text_sensor_, question_text(p.question));
+  publish(this->waiting_binary_sensor_, p.question != 0);
+  // The machine has the last word, so that a refused command jumps back.
+  if (this->power_switch_ != nullptr)
+    this->power_switch_->publish_state(p.is_on());
   // The raw progress byte reads 100 in standby, so only report it while dispensing.
   publish_change(this->brew_progress_sensor_, dispensing ? p.progress : 0);
   publish(this->brewing_binary_sensor_, dispensing);
@@ -660,7 +693,9 @@ void ECAM452::on_state_(const MachineState &p) {
     publish(this->water_level_text_sensor_, level);
   }
 
-  publish(this->heater_binary_sensor_, p.heater);
+  // The short pulses of the ready machine would fill the history.
+  const uint8_t level = p.heater_level < HEATER_LEAST ? 0 : p.heater_level;
+  publish(this->heater_binary_sensor_, level > 0);
   publish(this->pump_binary_sensor_, p.pump);
   publish(this->grinder_binary_sensor_, p.grinder);
   publish(this->brew_unit_motor_binary_sensor_, p.motor_up || p.motor_home);
@@ -670,8 +705,8 @@ void ECAM452::on_state_(const MachineState &p) {
   // Half a degree, so that the noise of the sensor does not fill the history.
   publish_step(this->boiler_temperature_sensor_, p.boiler, 0.5f);
   publish_change(this->boiler_target_sensor_, std::round(p.target));
-  publish_change(this->heater_level_sensor_, p.heater_level);
-  publish_change(this->heater_power_sensor_, std::round(p.heater_power()));
+  publish_change(this->heater_level_sensor_, level);
+  publish_change(this->heater_power_sensor_, level > 0 ? std::round(p.heater_power()) : 0);
   publish_change(this->mains_voltage_sensor_, p.voltage);
   publish_change(this->mains_frequency_sensor_, p.frequency);
   publish_change(this->brew_unit_position_sensor_, p.position);
@@ -680,36 +715,45 @@ void ECAM452::on_state_(const MachineState &p) {
   publish_change(this->water_left_sensor_, p.water_left);
   publish_change(this->puck_thickness_sensor_, p.puck);
   publish_change(this->puck_thickness_wanted_sensor_, p.puck_wanted);
+  publish_change(this->last_dose_sensor_, std::round(p.puck * GRAMS_PER_EDGE * 10.0f) / 10.0f);
   // In minutes, so that it does not change with every state.
   publish_change(this->until_off_sensor_, std::ceil(p.until_off / 60.0f));
 }
 
-// Every puck adds its thickness to the grounds counter, also one that was thrown away. The
-// counter begins at 0 again when the container was emptied.
-void ECAM452::count_beans_(uint32_t grounds) {
-  BeanCount &count = this->bean_count_;
-  if (count.known && grounds == count.grounds)
-    return;
-  if (count.known) {
-    const uint32_t added = grounds > count.grounds ? grounds - count.grounds : grounds;
-    // The machine calls a thinner puck empty, and a container that is called full has got no coffee.
-    if (added >= PUCK_MIN && (grounds != GROUNDS_FORCED || added <= PUCK_MAX)) {
-      // Coffee after an empty hopper: somebody has filled it up.
-      if (count.empty) {
-        count.empty = false;
-        count.edges = 0;
-      }
-      count.edges += added;
-    }
+// The seconds in which the main water of a coffee flows, with its pauses.
+void ECAM452::time_extraction_(const MachineState &next) {
+  const bool is_extracting = next.op_type == STATE_COFFEE && next.sub_state == PHASE_EXTRACTION;
+  if (is_extracting && this->extraction_ms_ == 0) {
+    this->extraction_ms_ = std::max<uint32_t>(millis(), 1);
+  } else if (!is_extracting && this->extraction_ms_ != 0) {
+    publish(this->last_extraction_time_sensor_, std::round((millis() - this->extraction_ms_) / 100.0f) / 10.0f);
+    this->extraction_ms_ = 0;
   }
-  count.grounds = grounds;
+}
+
+// The power board counts the coffee from the grinder, also that which was thrown away.
+void ECAM452::count_beans_(uint32_t ground) {
+  BeanCount &count = this->bean_count_;
+  if (count.known && ground == count.ground)
+    return;
+  // A lower counter is that of a new or restored EEPROM.
+  if (count.known && ground > count.ground) {
+    const uint32_t added = ground - count.ground;
+    // Coffee after an empty hopper: somebody has filled it up.
+    if (count.empty && added >= GROUND_MIN) {
+      count.empty = false;
+      count.used = 0;
+    }
+    count.used += added;
+  }
+  count.ground = ground;
   count.known = true;
   this->bean_count_pref_.save(&count);
   this->publish_beans_();
 }
 
 void ECAM452::beans_refilled() {
-  this->bean_count_.edges = 0;
+  this->bean_count_.used = 0;
   this->bean_count_.empty = false;
   this->bean_count_pref_.save(&this->bean_count_);
   this->publish_beans_();
@@ -719,7 +763,7 @@ void ECAM452::beans_refilled() {
 float ECAM452::beans_left_() const {
   if (this->bean_count_.empty)
     return 0.0f;
-  return std::max(0.0f, std::round(this->bean_capacity_ - this->bean_count_.edges * GRAMS_PER_EDGE));
+  return std::max(0.0f, std::round(this->bean_capacity_ - this->bean_count_.used / 10.0f));
 }
 
 void ECAM452::publish_beans_() {
@@ -737,7 +781,10 @@ void ECAM452::send_beans_() {
 void ECAM452::on_recipe_answer_(const uint8_t *data, size_t len) {
   if (len < 2 || data[0] != 0x01 || data[1] == 0x00)
     return;
-  ESP_LOGW(TAG, "Drink refused by the machine, code %02x%s", data[1], data[1] == 0x05 ? " (too little water)" : "");
+  char code[4];
+  snprintf(code, sizeof(code), "%u", data[1]);
+  this->tell_request(std::string("Drink refused: ") +
+                     (data[1] == 0x05 ? "too little water" : std::string("the display answers ") + code));
   this->active_brew_id_ = 0;
 }
 
@@ -768,7 +815,6 @@ void ECAM452::on_values_(uint16_t first, const std::vector<uint32_t> &values) {
       break;
     case TEL_SCALE:  // word 0 is the limescale counter, shown in % by TEL_DESCALE
       publish_change(this->grounds_bin_level_sensor_, percent_of(word(1), GROUNDS_FULL));
-      this->count_beans_(word(1));
       break;
     case TEL_MILK_CLEANINGS:  // followed by TEL_DRINKS_OVERDUE
       publish_change(this->milk_cleanings_sensor_, word(0));
@@ -826,6 +872,7 @@ void ECAM452::on_values_(uint16_t first, const std::vector<uint32_t> &values) {
     case TEL_METER:
       publish_change(this->total_energy_sensor_, word(0) / 1000.0f);
       publish_change(this->total_beans_sensor_, word(1) / 10000.0f);
+      this->count_beans_(word(1));
       publish_change(this->operating_time_sensor_, word(2) / 60.0f);
       publish_change(this->switch_ons_sensor_, word(3));
       publish_change(this->rinse_water_sensor_, word(4) * ML_PER_PULSE_TOTAL / 1000.0f);
@@ -862,7 +909,7 @@ bool ECAM452::install(const uint8_t *file, size_t length) {
   if (this->is_installing() || length <= FILE_HEAD)
     return false;
   if (!this->is_silent_ && !this->state_.is_standby()) {
-    ESP_LOGW(TAG, "Installation refused: turn the machine off first");
+    this->tell_request("Update refused: turn the machine off first");
     return false;
   }
   ESP_LOGI(TAG, "Installing a firmware on the power board");
