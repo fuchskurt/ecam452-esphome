@@ -15,7 +15,7 @@
  */
 
 // Wire-level definitions and pure helpers for the ECAM452 UART protocol.
-// See PROTOCOL.md for the frame format and the meaning of each prop.
+// See PROTOCOL.md for the packets and their meaning.
 
 #pragma once
 
@@ -26,51 +26,52 @@
 
 namespace esphome::ecam452 {
 
-// Frame start bytes.
-static constexpr uint8_t START_TX = 0x0d;  // ESP -> STM32
-static constexpr uint8_t START_RX = 0xd0;  // STM32 -> ESP
-// Sign-in of the module, with an exclusive or instead of the CRC.
-static constexpr uint8_t START_SIGN_IN_TX = 0xc0;
-static constexpr uint8_t START_SIGN_IN_RX = 0x0c;
-static constexpr uint8_t IDENTITY_LEN = 0x0b;  // len of the only frame with this start byte
+// Requests to the power board. Their answers have the same tag and the bit ANSWER.
+enum class Kind : uint8_t {
+  HELLO = 0x01,
+  RESTART = 0x02,
+  POWER = 0x03,
+  READ = 0x04,
+  WRITE = 0x05,
+  BEANS = 0x06,
+  DISPLAY = 0x07,  // for the TFT
+};
+static constexpr uint8_t ANSWER = 0x80;
+// Messages that the power board sends by itself.
+static constexpr uint8_t KIND_STATE = 0x40;
+static constexpr uint8_t KIND_NOTICE = 0x41;
+// Version of these messages.
+static constexpr uint8_t PROTOCOL_VERSION = 1;
 
-// Prop codes (frame bytes 2-3).
-static constexpr uint16_t PROP_MONITOR = 0x750f;
-static constexpr uint16_t PROP_DIAGNOSTICS = 0x7a0f;
-static constexpr uint16_t PROP_POWER = 0x840f;
-static constexpr uint16_t PROP_SETTING_WRITE = 0x900f;  // also the STM32's PIN query
-static constexpr uint16_t PROP_SETTING_READ = 0x950f;
-static constexpr uint16_t PROP_TELEMETRY = 0xa10f;
-static constexpr uint16_t PROP_BUSY = 0xe10f;  // a request for the TFT was not taken, another one waits
-static constexpr uint16_t PROP_RECIPE = 0x83f0;  // brew / cancel / write recipe, ready notify
-static constexpr uint16_t PROP_PROFILE_READ = 0x95f0;
-static constexpr uint16_t PROP_USER_LIST = 0xa4f0;
-static constexpr uint16_t PROP_USER_WRITE = 0xa5f0;
-static constexpr uint16_t PROP_RECIPE_READ = 0xa6f0;
-static constexpr uint16_t PROP_USER_ACTIVE = 0xa9f0;
-static constexpr uint16_t PROP_FAVORITES = 0xacf0;
-static constexpr uint16_t PROP_FAVORITES_WRITE = 0xadf0;
-static constexpr uint16_t PROP_BEAN_ACTIVE = 0xb9f0;
-static constexpr uint16_t PROP_BEAN_READ = 0xbaf0;
-static constexpr uint16_t PROP_BEAN_WRITE = 0xbbf0;
-static constexpr uint16_t PROP_KEEPALIVE = 0xedf0;
+enum class Outcome : uint8_t { DONE = 0, REFUSED = 1, BUSY = 2, SILENT = 3 };
 
-// Setting addresses (90 0f / 95 0f, 95 f0).
+// Operations of the TFT, behind Kind::DISPLAY.
+static constexpr uint8_t OP_RECIPE = 0x83;  // brew / cancel / write recipe
+static constexpr uint8_t OP_READ = 0x95;
+static constexpr uint8_t OP_USER_LIST = 0xa4;
+static constexpr uint8_t OP_USER_WRITE = 0xa5;
+static constexpr uint8_t OP_RECIPE_READ = 0xa6;
+static constexpr uint8_t OP_USER_ACTIVE = 0xa9;
+static constexpr uint8_t OP_FAVORITES = 0xac;
+static constexpr uint8_t OP_FAVORITES_WRITE = 0xad;
+static constexpr uint8_t OP_BEAN_ACTIVE = 0xb9;
+static constexpr uint8_t OP_BEAN_READ = 0xba;
+static constexpr uint8_t OP_BEAN_WRITE = 0xbb;
+static constexpr uint8_t OP_KEEPALIVE = 0xed;
+
+// External numbers of the settings.
 static constexpr uint16_t ADDR_WATER_HARDNESS = 0x0032;
 static constexpr uint16_t ADDR_TEMPERATURE = 0x003d;
 static constexpr uint16_t ADDR_AUTO_OFF = 0x003e;
 static constexpr uint16_t ADDR_USER_CONF = 0x003f;
 static constexpr uint16_t ADDR_PIN = 0x00d2;
-// Tells our own power board firmware whether few beans are left, so that the TFT shows it. The
-// original firmware refuses it.
-static constexpr uint16_t ADDR_BEANS_LOW = 0xec00;
-static constexpr uint16_t ADDR_ACTIVE_USER = 0x03ee;  // 0-based, read via 95 f0
+static constexpr uint16_t ADDR_ACTIVE_USER = 0x03ee;  // 0-based, read from the TFT
 
 // user_conf bits.
 static constexpr uint32_t USER_CONF_BEEP = 0x04;
 static constexpr uint32_t USER_CONF_ENERGY_SAVING = 0x10;
 
-// Telemetry addresses (a1 0f).
+// External numbers of the counters.
 static constexpr uint16_t TEL_GROUNDS_PERCENT = 0x0028;
 static constexpr uint16_t TEL_DESCALE = 0x002a;
 static constexpr uint16_t TEL_SCALE = 0x0064;
@@ -84,7 +85,14 @@ static constexpr uint16_t TEL_COUNT_MILK = 0x0bc2;
 static constexpr uint16_t TEL_COUNT_WATER = 0x0bca;
 static constexpr uint16_t TEL_COUNT_TEA = 0x0bd1;
 static constexpr uint16_t TEL_BEVERAGE_WATER = 0x59da;
-static constexpr uint16_t TEL_USER1_CUPS = 0xa802;
+static constexpr uint16_t TEL_USER_CUPS = 0xa802;
+static constexpr uint16_t TEL_RINSES = 0x0072;
+static constexpr uint16_t TEL_BREW_UNIT_CLEANINGS = 0x0075;
+static constexpr uint16_t TEL_SINCE_CLEANING = 0x01ae;
+static constexpr uint16_t TEL_TO_GO = 0x0be7;
+static constexpr uint16_t TEL_ICED = 0xa7f8;
+// Counters that only our firmware has.
+static constexpr uint16_t TEL_METER = 0xfa00;
 
 // Flow meter pulses: 17 for 8 ml with the pump at full power, 9 for 1 ml with steam. Both are
 // the machine's own table.
@@ -92,7 +100,7 @@ static constexpr float ML_PER_PULSE = 8.0f / 17.0f;
 static constexpr float ML_PER_STEAM_PULSE = 1.0f / 9.0f;
 // The mean for all water, with which the machine shows its total.
 static constexpr float ML_PER_PULSE_TOTAL = 0.4f;
-// Counter at which the grounds container is full (0x0064 word 1, also in 7a 0f).
+// Counter at which the grounds container is full (0x0065).
 static constexpr float GROUNDS_FULL = 562.0f;
 // The machine sets the counter to this value to call the container full.
 static constexpr uint32_t GROUNDS_FORCED = 563;
@@ -105,7 +113,7 @@ static constexpr float BEANS_LOW_GRAMS = 50.0f;
 // Thickness from which a puck has got coffee.
 static constexpr uint32_t PUCK_MIN = 10;
 
-// Accessory on the dispensing port (monitor d[0]).
+// Accessory on the dispensing port.
 static constexpr uint8_t ACC_ANY = 0x00;
 static constexpr uint8_t ACC_WATER_SPOUT = 0x01;
 static constexpr uint8_t ACC_HOT_MILK = 0x02;
@@ -123,31 +131,30 @@ inline uint32_t be32(const uint8_t *p) {
   return ((uint32_t) p[0] << 24) | ((uint32_t) p[1] << 16) | ((uint32_t) p[2] << 8) | p[3];
 }
 
-// CRC16/AUG-CCITT over everything but the two trailing CRC bytes.
-uint16_t crc16(const uint8_t *data, size_t len);
-uint8_t xor8(const uint8_t *data, size_t len);
-// c0 [len] e4 1f [version 3] 00 00 [MAC 6] [xor]
-std::vector<uint8_t> build_sign_in(const uint8_t *mac);
-std::vector<uint8_t> build_frame(uint16_t prop, const std::vector<uint8_t> &data);
+inline uint16_t le16(const uint8_t *p) { return (uint16_t) (p[0] | (p[1] << 8)); }
+inline uint32_t le32(const uint8_t *p) { return le16(p) | ((uint32_t) le16(p + 2) << 16); }
 
-// Pre-built 83 f0 brew frames, one per drink. Keep in sync with DRINKS in button.py.
+// Data of the brew requests for the TFT, one per drink. Keep in sync with DRINKS in button.py.
 struct BrewCmd {
   const char *name;
   uint8_t id;
   const char *hex;
 };
 const BrewCmd *find_brew(uint8_t id);
-// Last byte of a recipe frame: the user profile and what to do with the recipe.
+// Second byte of a recipe that is a drink.
+static constexpr uint8_t RECIPE_CANCEL = 2;
+static constexpr uint8_t RECIPE_START = 3;
+// Last byte of a recipe: the user profile and what to do with the recipe.
 static constexpr uint8_t RECIPE_RESET = 0;
 static constexpr uint8_t RECIPE_SAVE = 1;
 static constexpr uint8_t RECIPE_PREPARE = 2;
 inline uint8_t recipe_tail(uint8_t user_slot, uint8_t operation) { return (uint8_t) (user_slot << 2 | operation); }
-// The brew frame for a user profile, or with cancel=true the matching cancel frame.
-std::vector<uint8_t> brew_frame(const BrewCmd &cmd, uint8_t user_slot, bool cancel = false);
+// The brew request for a user profile, or with cancel=true the matching cancel request.
+std::vector<uint8_t> brew_data(const BrewCmd &cmd, uint8_t user_slot, bool cancel = false);
 // Accessory a drink needs on the port, ACC_ANY if it works with any.
 uint8_t required_accessory(uint8_t id);
 
-// Machine state (monitor d[5], diagnostics byte 4).
+// Machine state.
 static constexpr uint8_t STATE_STANDBY = 0x00;
 static constexpr uint8_t STATE_TURNING_ON = 0x01;
 static constexpr uint8_t STATE_TURNING_OFF = 0x02;
@@ -184,7 +191,7 @@ static constexpr uint32_t ALARM_MILK_CLEAN = 1u << 14;
 static constexpr uint32_t ALARM_TANK_NOT_FULL = 1u << 16;  // the usual level, no alarm
 static constexpr uint32_t ALARM_BREW_UNIT_MISSING = 1u << 19;
 static constexpr uint32_t ALARM_NO_COFFEE = 1u << 20;  // a drink waits for beans or ground coffee
-static constexpr uint32_t ALARM_MODULE = 1u << 26;  // our module was silent and has not signed in again
+static constexpr uint32_t ALARM_MODULE = 1u << 26;  // the power board has not heard this ESP32 for 120 s
 static constexpr uint32_t ALARM_EEPROM = 1u << 29;
 // What needs a repair, not only the user.
 static constexpr uint32_t ALARMS_FAULT = ALARM_SERVICE | ALARM_BOILER | ALARM_BREW_UNIT | ALARM_WATER_CIRCUIT |
@@ -192,11 +199,26 @@ static constexpr uint32_t ALARMS_FAULT = ALARM_SERVICE | ALARM_BOILER | ALARM_BR
 // The alarms in words, "OK" for none.
 std::string alarm_text(uint32_t alarms, bool container_missing);
 
-// Monitor packet (75 0f).
-struct MonitorPacket {
+// State of the machine, which the power board sends with every change and once per second.
+struct MachineState {
   uint8_t accessory{0}, op_type{0}, sub_state{0}, progress{0};
   uint32_t alarms{0};
   bool container_missing{false}, tank_missing{false}, water_above_mark{false};
+  uint8_t fault{0};  // code, 0 = none; the last one while there is none
+  // Loads that are on.
+  bool motor_up{false}, motor_home{false}, heater{false}, pump{false}, grinder{false}, valve_boiler{false},
+      valve_outlet{false};
+  uint32_t digest{0};            // differs after a change of a parameter
+  uint8_t heater_level{0};       // percent of the full power
+  uint8_t frequency{0};          // Hz, 0 = no mains
+  float flow{0};                 // ml/s while the boiler heats the water
+  uint8_t puck{0}, puck_wanted{0};  // thickness in encoder edges
+  float boiler{0}, target{0};    // degrees C, target 0 = none
+  uint16_t voltage{0};           // V
+  uint16_t position{0};          // brew unit, encoder edges above home
+  uint16_t volume{0};            // ml of the current or last pump job
+  uint16_t water_left{0};        // ml above the low mark of the tank
+  uint16_t until_off{0};         // s, 0 in standby
 
   bool has(uint32_t alarm) const { return (this->alarms & alarm) != 0; }
   bool water_empty() const { return this->has(ALARM_WATER_EMPTY); }
@@ -212,34 +234,13 @@ struct MonitorPacket {
     return this->is_brewing() || this->op_type == STATE_MILK || this->op_type == STATE_WATER ||
            this->op_type == STATE_STEAM || this->op_type == STATE_COLD_RINSE || this->op_type == STATE_HOT_RINSE;
   }
-};
-MonitorPacket parse_monitor(const uint8_t *frame, size_t len);
-const char *state_name(const MonitorPacket &p);
-const char *accessory_name(uint8_t accessory);
-
-// Diagnostics packet (7a 0f).
-struct DiagnosticsPacket {
-  // Loads that are on.
-  bool motor_up, motor_home, heater, pump, grinder, valve_boiler, valve_outlet, auxiliary;
-  uint8_t fault;            // code, 0 = none; the last one while there is none
-  uint16_t grounds;         // tenths of the grounds counter times 10
-  uint16_t voltage;         // V
-  uint16_t position;        // brew unit, encoder edges above home
-  uint16_t volume;          // ml of the current or last pump job
-  uint16_t water_left;      // ml above the low mark of the tank
-  float flow;               // ml/s while the boiler heats the water
-  uint8_t reset_cause;      // bits as in reset_text()
-  uint8_t boiler, target;   // degrees C, target 0 = none
-  uint8_t heater_level;     // tenths of the full power
-  uint8_t frequency;        // Hz, 0 = no mains
-  uint8_t puck, puck_wanted;  // thickness in encoder edges
-  uint16_t until_off;       // s, 0 in standby
-
   // Power of the heater in W, from the voltage and the resistance the machine calculates with.
-  float heater_power() const { return this->heater_level * 0.1f * this->voltage * this->voltage / 37.786f; }
+  float heater_power() const { return this->heater_level * 0.01f * this->voltage * this->voltage / 37.786f; }
 };
-// False for a frame that is too short.
-bool parse_diagnostics(const uint8_t *frame, size_t len, DiagnosticsPacket &out);
+// False for a content that is too short.
+bool parse_state(const std::vector<uint8_t> &content, MachineState &out);
+const char *state_name(const MachineState &p);
+const char *accessory_name(uint8_t accessory);
 std::string fault_text(uint8_t code);
 std::string reset_text(uint8_t cause);
 
@@ -255,7 +256,7 @@ struct BeanAdaptResult {
 };
 BeanAdaptResult beanadapt_calc(const std::string &roast, int grinder, const std::string &feedback);
 
-// Value length of a tag in an a6 f0 recipe body, -1 for an unknown tag.
+// Value length of a tag in a stored recipe, -1 for an unknown tag.
 int recipe_tag_len(uint8_t tag);
 static constexpr uint8_t RECIPE_TAG_VOLUME = 0x01;     // 2 bytes, coffee in ml
 static constexpr uint8_t RECIPE_TAG_INTENSITY = 0x02;  // 1 byte, 1-5

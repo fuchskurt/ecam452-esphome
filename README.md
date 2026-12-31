@@ -7,13 +7,14 @@ to the machine's STM32 over UART. Everything runs locally in Home Assistant, wit
 no cloud account or De'Longhi app: brew any drink, read the machine state, edit
 recipes, manage profiles and track the maintenance counters.
 
-The UART protocol is documented in [PROTOCOL.md](PROTOCOL.md).
+The power board needs [our own firmware](https://github.com/fuchskurt/OpenHAF/tree/main/devices/coffee/ecam452). The UART protocol is documented in
+[PROTOCOL.md](PROTOCOL.md).
 
 ## Hardware
 
 - Board: ESP32-C6 (e.g. ESP32-C6-Zero or esp32-c6-devkitc-1)
 - Connector: J1A, 8-pin machine-pin socket, 2.54 mm pitch
-- Link: UART 115200 8N1 at 3.3 V
+- Link: UART 500000 8N1 at 3.3 V
 
 | J1A pin | Signal   | ESP32-C6                 | Notes                          |
 | ------- | -------- | ------------------------ | ------------------------------ |
@@ -79,17 +80,20 @@ Names use a `Group: Name` prefix so related entities sort together.
 - Water: Water Flow, Dispensed Water, Water Left, Pump, Boiler Valve, Outlet Valve.
 - Brew unit and grinder: position, motor, Grinder, Puck Thickness and the wanted one.
 - Mains Voltage and Frequency, Time Until Off, Last Fault, Reset Cause.
-- Lifetime counters: black coffees, coffee, espresso, latte, cappuccino, hot water, tea, cups
-  with user profile 1, filter replacements, descale cycles, drinks with descaling due,
-  milk cleanings.
+- Lifetime counters: all drinks, coffees with milk, black coffees, each usual drink, iced coffees, cold brews, drinks to go, cups by
+  user profile. A drink to go counts as the drink, too.
+- Consumption: Total Energy of the boiler in kWh (`energy` device class, usable in the energy dashboard), Total Beans Ground in kg,
+  Operating Time, Times Switched On, Water For Rinses.
+- Maintenance: filter replacements, descale cycles, drinks with descaling due, milk cleanings, rinses, brew unit cleanings and Coffees
+  Since Brew Unit Cleaning.
 - Total Water Pumped in litres (`water` device class, usable in the Home
   Assistant water dashboard), water for black coffee, for coffee with milk and for milk steam,
   Grounds Bin Counter Level, BeanAdapt recommended grind, Machine Serial, WiFi State (TFT).
 
-The first four groups come from the diagnostics packet, once per second while a program runs and
-every 5 s otherwise. Only changes are sent to Home Assistant.
+The first four groups come from the state of the machine, which arrives with every change and once per second. Only changes are sent to
+Home Assistant.
 
-Undecoded UART frames are logged once per prop code.
+Undecoded operations of the display are logged once each.
 
 ### Brew interlocks
 
@@ -109,8 +113,31 @@ Beans Low turns on below 50 g. Set `bean_capacity` to the grams of a full hopper
 counts as beans. When a drink stopped without beans, Beans Left is 0 until the next coffee, which counts
 as a refill.
 
-With our own firmware of the power board the display shows a message, too, while the beans are low.
-It comes back after every drink.
+The display shows a message, too, while the beans are low. It comes back after every drink.
+
+### Firmware of the power board
+
+The ESP32 contains the firmware of the power board, `components/ecam452/firmware.update`. "Power Board Firmware" offers it when its
+version differs from that in the machine:
+
+1. Install the new version of this component on the ESP32 as usual.
+2. Turn the machine off and press **Install** at "Power Board Firmware". It takes some seconds. Settings and counters stay.
+
+All loads stay off during the installation. If the plug is pulled meanwhile, the ESP32 begins again when the machine has power, at most
+three times by itself and then with **Install**. If the machine does not answer or does not restart, press **Install**, pull the plug
+within 30 s and put it in again: the ESP32 remembers the installation, and the loader listens for 4 s.
+
+The power board needs the loader, which a probe writes once. `cargo make ota` in `devices/coffee/ecam452` of OpenHAF writes the file, if both
+repositories are beside each other. Another file replaces it with `file: firmware.update` in the `update:` block, next to the YAML file.
+
+The packets and the installation run on a PC, too:
+
+```bash
+g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/installer_test.cpp -o installer_test
+./installer_test components/ecam452/firmware.update
+g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/packet_test.cpp -o packet_test
+./packet_test
+```
 
 ### Advanced
 
@@ -156,7 +183,10 @@ components/ecam452/
   *.py                     entity platforms (sensor, select, button, ...)
   ecam452.h / .cpp         hub: UART I/O, polling, brewing, machine state
   ecam452_profiles.cpp     recipes, user profiles, favourites, BeanAdapt
-  ecam452_protocol.h/.cpp  framing, CRC, brew table, packet decoding
+  ecam452_protocol.h/.cpp  requests, brew table, state of the machine
+  packet.h                 packets of the power board
+  installer.h              protocol of the loader of the power board
+  firmware_update.h/.cpp   update entity
   ecam452_entities.h/.cpp  select / switch / button / number / text classes
 ecam452_base.yaml          ESPHome package with all entities
 ecam452.yaml               device config to copy

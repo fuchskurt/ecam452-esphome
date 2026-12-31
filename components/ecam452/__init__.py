@@ -37,7 +37,7 @@ CONFIG_SCHEMA = (
 )
 
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
-    "ecam452", baud_rate=115200, require_tx=True, require_rx=True
+    "ecam452", baud_rate=500000, require_tx=True, require_rx=True
 )
 
 

@@ -21,7 +21,7 @@ uart:
   id: stm32_uart
   tx_pin: ${uart_tx_pin}
   rx_pin: ${uart_rx_pin}
-  baud_rate: 115200
+  baud_rate: 500000
   rx_buffer_size: 2048
 
 ecam452:
@@ -31,6 +31,11 @@ ecam452:
   wlan_disable_pin:
     number: ${wlan_disable_pin}
     mode: { input: true, pulldown: true }
+
+update:
+  - platform: ecam452
+    id: power_board_update
+    name: "Power Board Firmware"
 
 binary_sensor:
   - platform: ecam452
@@ -97,6 +102,50 @@ sensor:
       name: "Drinks With Descaling Due"
     milk_cleanings:
       name: "Milk Cleanings Total"
+    total_drinks:
+      name: "Total Drinks"
+    total_milk_drinks:
+      name: "Total Coffees With Milk"
+    total_long_coffee:
+      name: "Total Long Coffee"
+    total_doppio:
+      name: "Total Doppio Più"
+    total_americano:
+      name: "Total Americano"
+    total_caffelatte:
+      name: "Total Caffelatte"
+    total_flat_white:
+      name: "Total Flat White"
+    total_espresso_macchiato:
+      name: "Total Espresso Macchiato"
+    total_hot_milk:
+      name: "Total Hot Milk"
+    total_cappuccino_doppio:
+      name: "Total Cappuccino Doppio Più"
+    total_iced:
+      name: "Total Iced Coffees"
+    total_cold_brew:
+      name: "Total Cold Brews"
+    total_to_go:
+      name: "Total Drinks To Go"
+    cups_other_users:
+      name: "Cups With Other User Profiles"
+    total_energy:
+      name: "Total Energy"
+    total_beans:
+      name: "Total Beans Ground"
+    operating_time:
+      name: "Operating Time"
+    switch_ons:
+      name: "Times Switched On"
+    rinse_water:
+      name: "Water For Rinses"
+    rinses:
+      name: "Rinses Total"
+    brew_unit_cleanings:
+      name: "Brew Unit Cleanings Total"
+    brews_since_cleaning:
+      name: "Coffees Since Brew Unit Cleaning"
     beans_left:
       name: "Beans Left"
     grounds_level:

@@ -24,107 +24,69 @@
 
 namespace esphome::ecam452 {
 
-uint16_t crc16(const uint8_t *data, size_t len) {
-  uint16_t crc = 0x1D0F;
-  for (size_t i = 0; i < len; i++) {
-    crc ^= (uint16_t) data[i] << 8;
-    for (int j = 0; j < 8; j++)
-      crc = (crc & 0x8000) ? (uint16_t) ((crc << 1) ^ 0x1021) : (uint16_t) (crc << 1);
-  }
-  return crc;
-}
-
-uint8_t xor8(const uint8_t *data, size_t len) {
-  uint8_t value = 0x55;
-  for (size_t i = 0; i < len; i++)
-    value ^= data[i];
-  return value;
-}
-
-std::vector<uint8_t> build_sign_in(const uint8_t *mac) {
-  std::vector<uint8_t> frame = {START_SIGN_IN_TX, 0x0f, 0xe4, 0x1f, 1, 0, 0, 0, 0};
-  frame.insert(frame.end(), mac, mac + 6);
-  frame.push_back(xor8(frame.data(), frame.size()));
-  return frame;
-}
-
-static void append_crc(std::vector<uint8_t> &frame) {
-  uint16_t crc = crc16(frame.data(), frame.size());
-  frame.push_back(crc >> 8);
-  frame.push_back(crc & 0xff);
-}
-
-// 0d [len] [prop_hi] [prop_lo] [data] [crc_hi] [crc_lo]; len counts itself, prop, data and CRC.
-std::vector<uint8_t> build_frame(uint16_t prop, const std::vector<uint8_t> &data) {
-  std::vector<uint8_t> frame = {START_TX, (uint8_t) (data.size() + 5), (uint8_t) (prop >> 8), (uint8_t) prop};
-  frame.insert(frame.end(), data.begin(), data.end());
-  append_crc(frame);
-  return frame;
-}
-
-// Byte 4 is the drink id, byte 5 the action (0x03 brew, 0x02 cancel).
+// Byte 0 is the drink id, byte 1 the action (0x03 brew, 0x02 cancel).
 static const BrewCmd BREW_CMDS[] = {
     // Coffee / espresso (any accessory)
-    {"espresso", 0x01, "0d1383f0010308000100281b0102042701062763"},
-    {"coffee", 0x02, "0d1183f002031b010100b402032701065dde"},
-    {"long_coffee", 0x03, "0d1183f003030100a01b010203270106b01c"},
-    {"2x_espresso", 0x04, "0d1383f0040308010100501b010204270106d738"},
-    {"doppio_pl", 0x05, "0d0f83f005030100781b012701067578"},
-    {"espresso_bs", 0xc8, "0d0f83f0c8030100281b012701061bf9"},
+    {"espresso", 0x01, "010308000100281b010204270106"},
+    {"coffee", 0x02, "02031b010100b40203270106"},
+    {"long_coffee", 0x03, "03030100a01b010203270106"},
+    {"2x_espresso", 0x04, "040308010100501b010204270106"},
+    {"doppio_pl", 0x05, "05030100781b01270106"},
+    {"espresso_bs", 0xc8, "c8030100281b01270106"},
     // Water spout
-    {"americano", 0x06, "0d1483f006030100280f006e1b010203270106f69b"},
-    {"hot_water", 0x10, "0d1183f010031c010f00e11b03270106713c"},
-    {"tea", 0x16, "0d1383f016031c010f00961b010d01270106b65b"},
+    {"americano", 0x06, "06030100280f006e1b010203270106"},
+    {"hot_water", 0x10, "10031c010f00e11b03270106"},
+    {"tea", 0x16, "16031c010f00961b010d01270106"},
     // Coffee pot (any accessory)
-    {"coffee_pot", 0x17, "0d1183f0170301007d1b000203270106afb9"},
+    {"coffee_pot", 0x17, "170301007d1b000203270106"},
     // Hot milk carafe
-    {"cortado", 0x18, "0d1a83f018030b010c011c020100281b0102030900462701069e96"},
-    {"cappuccino", 0x07, "0d1883f007030b021c020100411b0102030900cf27010613c3"},
-    {"latte_macch", 0x08, "0d1883f008030b011c020100481b02020509017d27010611e1"},
-    {"caffelatte", 0x09, "0d1883f009030b001c0201003c1b0102030901b32701061090"},
-    {"flat_white", 0x0a, "0d1a83f00a030b010c011c0201003c1b010203090118270106d2dc"},
-    {"espr_macch", 0x0b, "0d1883f00b030b021c0201001e1b01020309003b2701060485"},
-    {"hot_milk", 0x0c, "0d1383f00c030b021c020901ba1b01270106e5c9"},
-    {"capp_doppio_pl", 0x0d, "0d1683f00d030b021c020100641b010900b82701060569"},
-    {"capp_reverse", 0x0f, "0d1a83f00f030b020c011c020100411b0102030900cf270106a38e"},
+    {"cortado", 0x18, "18030b010c011c020100281b010203090046270106"},
+    {"cappuccino", 0x07, "07030b021c020100411b0102030900cf270106"},
+    {"latte_macch", 0x08, "08030b011c020100481b02020509017d270106"},
+    {"caffelatte", 0x09, "09030b001c0201003c1b0102030901b3270106"},
+    {"flat_white", 0x0a, "0a030b010c011c0201003c1b010203090118270106"},
+    {"espr_macch", 0x0b, "0b030b021c0201001e1b01020309003b270106"},
+    {"hot_milk", 0x0c, "0c030b021c020901ba1b01270106"},
+    {"capp_doppio_pl", 0x0d, "0d030b021c020100641b010900b8270106"},
+    {"capp_reverse", 0x0f, "0f030b020c011c020100411b0102030900cf270106"},
     // Brew over ice (any accessory)
-    {"brew_over_ice", 0x1b, "0d1183f01b030100641b01020127010675b0"},
+    {"brew_over_ice", 0x1b, "1b030100641b010201270106"},
     // Cold milk carafe
-    {"i_americano", 0x32, "0d1483f032030100280f005a1b0102012701061a6e"},
-    {"i_cappuccino", 0x33, "0d1883f033030b021c060100411b01020109005e2701062656"},
-    {"i_latte_macch", 0x34, "0d1883f034030b011c060100411b0109008f0201270106265d"},
-    {"i_capp_mix", 0x35, "0d1a83f035030b020c011c060100411b010900610201270106a0ec"},
-    {"i_flatwhite", 0x36, "0d1a83f036030b010c011c0601003c1b0109006802012701061655"},
-    {"i_coldmilk", 0x37, "0d1383f037030b021c060900bb1b01270106b917"},
-    {"i_caffelatte", 0x38, "0d1a83f038030b001c060c010100411b010900ab02012701065db4"},
-    {"ice_espr", 0x39, "0d1183f0390301003c1b010201270106c844"},
+    {"i_americano", 0x32, "32030100280f005a1b010201270106"},
+    {"i_cappuccino", 0x33, "33030b021c060100411b01020109005e270106"},
+    {"i_latte_macch", 0x34, "34030b011c060100411b0109008f0201270106"},
+    {"i_capp_mix", 0x35, "35030b020c011c060100411b010900610201270106"},
+    {"i_flatwhite", 0x36, "36030b010c011c0601003c1b010900680201270106"},
+    {"i_coldmilk", 0x37, "37030b021c060900bb1b01270106"},
+    {"i_caffelatte", 0x38, "38030b001c060c010100411b010900ab0201270106"},
+    {"ice_espr", 0x39, "390301003c1b010201270106"},
     // To go, hot milk carafe
-    {"m_americano", 0x50, "0d1483f050031bff01005f0f010402012701065ce1"},
-    {"m_cappuccino", 0x51, "0d1883f051030b021bff1c0201005a09013502012701068be4"},
-    {"m_latte_macch", 0x52, "0d1883f052030b011bff1c0201004c09017f0201270106f4cd"},
-    {"m_caffelatte", 0x53, "0d1883f053030b001bff1c020100440901d402012701068983"},
-    {"m_capp_mix", 0x54, "0d1a83f054030b021bff1c020c0101005a09011502012701065242"},
-    {"m_flat_white", 0x55, "0d1a83f055030b011bff1c020c0101005a09018602012701068782"},
-    {"m_hot_milk", 0x56, "0d1383f056030b021bff1c020901bf270106ca33"},
+    {"m_americano", 0x50, "50031bff01005f0f01040201270106"},
+    {"m_cappuccino", 0x51, "51030b021bff1c0201005a0901350201270106"},
+    {"m_latte_macch", 0x52, "52030b011bff1c0201004c09017f0201270106"},
+    {"m_caffelatte", 0x53, "53030b001bff1c020100440901d40201270106"},
+    {"m_capp_mix", 0x54, "54030b021bff1c020c0101005a0901150201270106"},
+    {"m_flat_white", 0x55, "55030b011bff1c020c0101005a0901860201270106"},
+    {"m_hot_milk", 0x56, "56030b021bff1c020901bf270106"},
     // To go, cold milk carafe
-    {"mi_over_ice", 0x64, "0d1183f064031bff0100c802012701062109"},
-    {"mi_americano", 0x65, "0d1483f065031bff0100370f00960201270106966e"},
-    {"mi_capp", 0x66, "0d1883f066030b021bff1c06010041090061020127010675d9"},
-    {"mi_latte_macch", 0x67, "0d1883f067030b011bff1c06010031090067020127010665b1"},
-    {"mi_cafflatt", 0x68, "0d1a83f068030b001bff1c060c010100310900790201270106641b"},
-    {"mi_capp_mix", 0x69, "0d1a83f069030b021bff1c060c010100410900600201270106b813"},
-    {"mi_flat_white", 0x6a, "0d1a83f06a030b011bff1c060c0101003c09006402012701062513"},
-    {"mi_cold_milk", 0x6b, "0d1383f06b030b021bff1c0609009727010625be"},
+    {"mi_over_ice", 0x64, "64031bff0100c80201270106"},
+    {"mi_americano", 0x65, "65031bff0100370f00960201270106"},
+    {"mi_capp", 0x66, "66030b021bff1c060100410900610201270106"},
+    {"mi_latte_macch", 0x67, "67030b011bff1c060100310900670201270106"},
+    {"mi_cafflatt", 0x68, "68030b001bff1c060c010100310900790201270106"},
+    {"mi_capp_mix", 0x69, "69030b021bff1c060c010100410900600201270106"},
+    {"mi_flat_white", 0x6a, "6a030b011bff1c060c0101003c0900640201270106"},
+    {"mi_cold_milk", 0x6b, "6b030b021bff1c06090097270106"},
     // Cold brew (milk drinks need the cold milk carafe)
     // Tag 0x1f = 3 marks a cold brew and 0x26 its strength. The amounts are those of the TFT.
-    {"cb_coffee", 0x78, "0d1283f0780302011b011f032601270106b449"},
-    {"cb_coffee_ess", 0x79, "0d1283f0790302011b011f032601270106f12a"},
-    {"cb_coffee_pot", 0x7a, "0d1283f07a0302011b011f0326012701063e8f"},
-    {"cb_latte", 0x7b, "0d1683f07b030b011c0602011b011f03260127010671cb"},
-    {"cb_cappuccino", 0x7c, "0d1883f07c030b020c011c0602011b011f0326012701068aef"},
-    {"cb_mug", 0x8c, "0d1283f08c0302011b011f0326012701066548"},
-    {"cb_latte_mug", 0x8d, "0d1683f08d030b011c0602011b011f032601270106b988"},
-    {"cb_capp_mug", 0x8e, "0d1883f08e030b021c060c0102011b011f03260127010605d9"},
+    {"cb_coffee", 0x78, "780302011b011f032601270106"},
+    {"cb_coffee_ess", 0x79, "790302011b011f032601270106"},
+    {"cb_coffee_pot", 0x7a, "7a0302011b011f032601270106"},
+    {"cb_latte", 0x7b, "7b030b011c0602011b011f032601270106"},
+    {"cb_cappuccino", 0x7c, "7c030b020c011c0602011b011f032601270106"},
+    {"cb_mug", 0x8c, "8c0302011b011f032601270106"},
+    {"cb_latte_mug", 0x8d, "8d030b011c0602011b011f032601270106"},
+    {"cb_capp_mug", 0x8e, "8e030b021c060c0102011b011f032601270106"},
 };
 
 const BrewCmd *find_brew(uint8_t id) {
@@ -135,18 +97,16 @@ const BrewCmd *find_brew(uint8_t id) {
   return nullptr;
 }
 
-std::vector<uint8_t> brew_frame(const BrewCmd &cmd, uint8_t user_slot, bool cancel) {
-  std::vector<uint8_t> frame;
-  parse_hex(cmd.hex, frame, strlen(cmd.hex) / 2);
-  if (frame.size() < 9)
-    return frame;
-  // The table has the frames of user profile 1.
-  frame.resize(frame.size() - 2);
-  frame.back() = recipe_tail(user_slot, RECIPE_PREPARE);
+std::vector<uint8_t> brew_data(const BrewCmd &cmd, uint8_t user_slot, bool cancel) {
+  std::vector<uint8_t> data;
+  parse_hex(cmd.hex, data, strlen(cmd.hex) / 2);
+  if (data.size() < 3)
+    return data;
+  // The table has the requests of user profile 1.
+  data.back() = recipe_tail(user_slot, RECIPE_PREPARE);
   if (cancel)
-    frame[5] = 0x02;
-  append_crc(frame);
-  return frame;
+    data[1] = RECIPE_CANCEL;
+  return data;
 }
 
 uint8_t required_accessory(uint8_t id) {
@@ -159,24 +119,44 @@ uint8_t required_accessory(uint8_t id) {
   return ACC_ANY;
 }
 
-// d0 [len] 75 0f [accessory] [switches] [containers] [alarms 1, 2] [state] [sub] [progress] [alarms 3, 4] ...
-MonitorPacket parse_monitor(const uint8_t *frame, size_t len) {
-  MonitorPacket p{};
-  if (len < 19)
-    return p;
-  const uint8_t *d = frame + 4;
-  p.accessory = d[0];
-  p.container_missing = d[1] & 0x08;
-  p.tank_missing = d[1] & 0x10;
-  p.water_above_mark = d[1] & 0x80;
-  p.alarms = d[3] | (uint32_t) d[4] << 8 | (uint32_t) d[8] << 16 | (uint32_t) d[9] << 24;
-  p.op_type = d[5];
-  p.sub_state = d[6];
-  p.progress = d[7];
-  return p;
+// The places are those of PROTOCOL.md.
+bool parse_state(const std::vector<uint8_t> &content, MachineState &out) {
+  if (content.size() < 35)
+    return false;
+  const uint8_t *d = content.data();
+  out.accessory = d[0];
+  out.container_missing = d[1] & 0x08;
+  out.tank_missing = d[1] & 0x10;
+  out.water_above_mark = d[1] & 0x80;
+  out.op_type = d[2];
+  out.sub_state = d[3];
+  out.progress = d[4];
+  out.alarms = le32(d + 5);
+  out.fault = d[9];
+  out.motor_up = d[10] & 0x01;
+  out.motor_home = d[10] & 0x02;
+  out.heater = d[10] & 0x04;
+  out.pump = d[10] & 0x08;
+  out.grinder = d[10] & 0x10;
+  out.valve_boiler = d[10] & 0x40;
+  out.valve_outlet = d[10] & 0x80;
+  out.digest = le32(d + 12);
+  out.heater_level = d[16];
+  out.frequency = d[17];
+  out.flow = d[18] / 10.0f;
+  out.puck = d[19];
+  out.puck_wanted = d[20];
+  out.boiler = le16(d + 21) / 10.0f;
+  out.target = le16(d + 23) / 10.0f;
+  out.voltage = le16(d + 25);
+  out.position = le16(d + 27);
+  out.volume = le16(d + 29);
+  out.water_left = le16(d + 31);
+  out.until_off = le16(d + 33);
+  return true;
 }
 
-const char *state_name(const MonitorPacket &p) {
+const char *state_name(const MachineState &p) {
   switch (p.op_type) {
     case STATE_STANDBY:
       return "standby";
@@ -253,37 +233,6 @@ std::string alarm_text(uint32_t alarms, bool container_missing) {
   if (container_missing)
     append_text(out, "Grounds container missing");
   return out.empty() ? "OK" : out;
-}
-
-// Offsets are those of the whole frame, see PROTOCOL.md.
-bool parse_diagnostics(const uint8_t *frame, size_t len, DiagnosticsPacket &out) {
-  if (len < 63)
-    return false;
-  const uint8_t loads = frame[14];
-  out.motor_up = loads & 0x01;
-  out.motor_home = loads & 0x02;
-  out.heater = loads & 0x04;
-  out.pump = loads & 0x08;
-  out.grinder = loads & 0x10;
-  out.valve_boiler = loads & 0x40;
-  out.valve_outlet = loads & 0x80;
-  out.auxiliary = frame[15] & 0x80;
-  out.fault = frame[13];
-  out.grounds = frame[18] * 10;
-  out.voltage = be16(frame + 19);
-  out.position = be16(frame + 21);
-  out.volume = be16(frame + 25);
-  out.water_left = be16(frame + 27);
-  out.flow = frame[29] / 10.0f;
-  out.reset_cause = frame[36];
-  out.boiler = frame[41];
-  out.target = frame[42];
-  out.heater_level = std::min<uint8_t>(frame[45], 10);
-  out.frequency = frame[46] == 0xff ? 0 : frame[46];
-  out.puck = frame[53];
-  out.puck_wanted = frame[54];
-  out.until_off = be16(frame + 55);
-  return true;
 }
 
 std::string fault_text(uint8_t code) {
