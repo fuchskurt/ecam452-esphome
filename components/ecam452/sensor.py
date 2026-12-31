@@ -3,6 +3,7 @@ import esphome.config_validation as cv
 from esphome.components import sensor
 from esphome.const import (
     DEVICE_CLASS_DURATION,
+    DEVICE_CLASS_ENERGY,
     DEVICE_CLASS_FREQUENCY,
     DEVICE_CLASS_POWER,
     DEVICE_CLASS_TEMPERATURE,
@@ -15,6 +16,9 @@ from esphome.const import (
     STATE_CLASS_TOTAL_INCREASING,
     UNIT_CELSIUS,
     UNIT_HERTZ,
+    UNIT_HOUR,
+    UNIT_KILOGRAM,
+    UNIT_KILOWATT_HOURS,
     UNIT_LITRE,
     UNIT_MINUTE,
     UNIT_PERCENT,
@@ -88,6 +92,53 @@ TYPES = {
     # Drinks since the descaling became due.
     "drinks_overdue": _counter("mdi:counter"),
     "milk_cleanings": _counter("mdi:spray-bottle"),
+    # Every drink, hot water and milk included.
+    "total_drinks": _counter("mdi:cup"),
+    "total_milk_drinks": _counter("mdi:coffee"),
+    "total_long_coffee": _counter("mdi:coffee"),
+    "total_doppio": _counter("mdi:coffee-outline"),
+    "total_americano": _counter("mdi:coffee"),
+    "total_caffelatte": _counter("mdi:coffee"),
+    "total_flat_white": _counter("mdi:coffee"),
+    "total_espresso_macchiato": _counter("mdi:coffee-outline"),
+    "total_hot_milk": _counter("mdi:cup"),
+    "total_cappuccino_doppio": _counter("mdi:coffee"),
+    "total_iced": _counter("mdi:snowflake"),
+    "total_cold_brew": _counter("mdi:snowflake"),
+    "total_to_go": _counter("mdi:cup-outline"),
+    "cups_other_users": _counter("mdi:account-multiple"),
+    # Of the boiler, usable in the energy dashboard.
+    "total_energy": _counter(
+        "mdi:lightning-bolt",
+        accuracy_decimals=3,
+        unit_of_measurement=UNIT_KILOWATT_HOURS,
+        device_class=DEVICE_CLASS_ENERGY,
+    ),
+    # From the thickness of the pucks.
+    "total_beans": _counter(
+        "mdi:seed",
+        accuracy_decimals=2,
+        unit_of_measurement=UNIT_KILOGRAM,
+        device_class=DEVICE_CLASS_WEIGHT,
+    ),
+    "operating_time": _counter(
+        "mdi:timer",
+        accuracy_decimals=1,
+        unit_of_measurement=UNIT_HOUR,
+        device_class=DEVICE_CLASS_DURATION,
+    ),
+    "switch_ons": _counter("mdi:power"),
+    # Part of total_water.
+    "rinse_water": _counter(
+        "mdi:water-sync",
+        accuracy_decimals=1,
+        unit_of_measurement=UNIT_LITRE,
+        device_class=DEVICE_CLASS_WATER,
+    ),
+    "rinses": _counter("mdi:water-sync"),
+    "brew_unit_cleanings": _counter("mdi:spray-bottle"),
+    # Falls to 0 with the cleaning program of the brew unit.
+    "brews_since_cleaning": _measured("mdi:counter"),
     # Calculated from the thickness of the pucks since the refill.
     "beans_left": sensor.sensor_schema(
         unit_of_measurement=UNIT_GRAM,

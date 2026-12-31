@@ -85,7 +85,14 @@ static constexpr uint16_t TEL_COUNT_MILK = 0x0bc2;
 static constexpr uint16_t TEL_COUNT_WATER = 0x0bca;
 static constexpr uint16_t TEL_COUNT_TEA = 0x0bd1;
 static constexpr uint16_t TEL_BEVERAGE_WATER = 0x59da;
-static constexpr uint16_t TEL_USER1_CUPS = 0xa802;
+static constexpr uint16_t TEL_USER_CUPS = 0xa802;
+static constexpr uint16_t TEL_RINSES = 0x0072;
+static constexpr uint16_t TEL_BREW_UNIT_CLEANINGS = 0x0075;
+static constexpr uint16_t TEL_SINCE_CLEANING = 0x01ae;
+static constexpr uint16_t TEL_TO_GO = 0x0be7;
+static constexpr uint16_t TEL_ICED = 0xa7f8;
+// Counters that only our firmware has.
+static constexpr uint16_t TEL_METER = 0xfa00;
 
 // Flow meter pulses: 17 for 8 ml with the pump at full power, 9 for 1 ml with steam. Both are
 // the machine's own table.

@@ -132,15 +132,21 @@ Requests `04` and `05` have these external numbers.
 | `0x0069` | 0: descale cycles; 1: all water in pulses                               |
 | `0x006c` | 0: filter replacements; 1: pulses through the filter, used up at 100000 |
 | `0x006f` | dH, mirrors the water-hardness setting                                  |
+| `0x0072` | 0: rinses                                                               |
 | `0x0073` | 0: cleanings of the milk carafe                                         |
 | `0x0074` | 0: drinks since the descaling became due                                |
+| `0x0075` | 0: cleanings of the brew unit                                           |
 | `0x00cd` | serial number, 19 ASCII bytes                                           |
-| `0x0bb8` | 4: coffees without milk of every kind; 5: espresso; 6: coffee           |
-| `0x0bc2` | 0: cappuccino; 1: latte macchiato                                       |
+| `0x01ae` | since the last cleaning of the brew unit, 0: hot coffees; 1: cold ones  |
+| `0x0bb8` | 0: all coffees without milk; 1: with milk; 2: hot water; 3: milk; 4: black coffees; 5: espresso; 6: coffee; 7: long coffee; 8: doppio più; 9: americano |
+| `0x0bc2` | 0: cappuccino; 1: latte macchiato; 2: caffelatte; 3: flat white; 4: espresso macchiato; 5: hot milk; 6: cappuccino doppio più |
 | `0x0bca` | 1: hot water                                                            |
 | `0x0bd1` | 0: tea                                                                  |
+| `0x0be7` | 0: drinks to go                                                         |
 | `0x59da` | pulses, 2: coffee without milk and its water; 3: coffee of drinks with milk; 4: steam |
-| `0xa802` | 0: cups with user profile 1                                             |
+| `0xa7f8` | 0: iced coffees                                                         |
+| `0xa802` | 0: cups with user profile 1; 1: with the others                         |
+| `0xfa00` | 0: energy of the boiler in Wh; 1: ground coffee in 0.1 g; 2: minutes on; 3: times switched on; 4: water for rinses in pulses; 5: cold brews |
 
 A pulse of the flow meter is 8/17 ml with the pump at full power, and 1/9 ml of water with steam.
 The machine shows its total with a mean of 0.4 ml.

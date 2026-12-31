@@ -80,9 +80,12 @@ Names use a `Group: Name` prefix so related entities sort together.
 - Water: Water Flow, Dispensed Water, Water Left, Pump, Boiler Valve, Outlet Valve.
 - Brew unit and grinder: position, motor, Grinder, Puck Thickness and the wanted one.
 - Mains Voltage and Frequency, Time Until Off, Last Fault, Reset Cause.
-- Lifetime counters: black coffees, coffee, espresso, latte, cappuccino, hot water, tea, cups
-  with user profile 1, filter replacements, descale cycles, drinks with descaling due,
-  milk cleanings.
+- Lifetime counters: all drinks, coffees with milk, black coffees, each usual drink, iced coffees, cold brews, drinks to go, cups by
+  user profile. A drink to go counts as the drink, too.
+- Consumption: Total Energy of the boiler in kWh (`energy` device class, usable in the energy dashboard), Total Beans Ground in kg,
+  Operating Time, Times Switched On, Water For Rinses.
+- Maintenance: filter replacements, descale cycles, drinks with descaling due, milk cleanings, rinses, brew unit cleanings and Coffees
+  Since Brew Unit Cleaning.
 - Total Water Pumped in litres (`water` device class, usable in the Home
   Assistant water dashboard), water for black coffee, for coffee with milk and for milk steam,
   Grounds Bin Counter Level, BeanAdapt recommended grind, Machine Serial, WiFi State (TFT).

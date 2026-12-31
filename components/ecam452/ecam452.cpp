@@ -81,7 +81,9 @@ static constexpr struct {
     {ADDR_WATER_HARDNESS, 1}, {TEL_GROUNDS_PERCENT, 1}, {TEL_DESCALE, 1},      {TEL_SCALE, 2},
     {TEL_DESCALE_WATER, 2},   {TEL_FILTER, 2},          {TEL_MILK_CLEANINGS, 2}, {TEL_SERIAL, 5},
     {TEL_COUNT_COFFEE, 10},   {TEL_COUNT_MILK, 7},      {TEL_COUNT_WATER, 2},  {TEL_COUNT_TEA, 1},
-    {TEL_BEVERAGE_WATER, 8},  {TEL_USER1_CUPS, 1},
+    {TEL_BEVERAGE_WATER, 8},  {TEL_USER_CUPS, 2},
+    {TEL_RINSES, 1},          {TEL_BREW_UNIT_CLEANINGS, 1}, {TEL_SINCE_CLEANING, 2}, {TEL_TO_GO, 1},
+    {TEL_ICED, 1},            {TEL_METER, 6},
 };
 
 static void publish(sensor::Sensor *s, float value) {
@@ -778,13 +780,23 @@ void ECAM452::on_values_(uint16_t first, const std::vector<uint32_t> &values) {
       publish_change(this->steam_water_sensor_, std::round(word(4) * ML_PER_STEAM_PULSE));
       break;
     case TEL_COUNT_COFFEE:
+      publish_change(this->total_drinks_sensor_, word(0) + word(1) + word(2) + word(3));
+      publish_change(this->total_milk_drinks_sensor_, word(1));
       publish_change(this->total_black_coffee_sensor_, word(4));
       publish_change(this->total_espresso_sensor_, word(5));
       publish_change(this->total_coffee_sensor_, word(6));
+      publish_change(this->total_long_coffee_sensor_, word(7));
+      publish_change(this->total_doppio_sensor_, word(8));
+      publish_change(this->total_americano_sensor_, word(9));
       break;
     case TEL_COUNT_MILK:
       publish_change(this->total_cappuccino_sensor_, word(0));
       publish_change(this->total_latte_sensor_, word(1));
+      publish_change(this->total_caffelatte_sensor_, word(2));
+      publish_change(this->total_flat_white_sensor_, word(3));
+      publish_change(this->total_espresso_macchiato_sensor_, word(4));
+      publish_change(this->total_hot_milk_sensor_, word(5));
+      publish_change(this->total_cappuccino_doppio_sensor_, word(6));
       break;
     case TEL_COUNT_WATER:
       publish_change(this->total_hot_water_sensor_, word(1));
@@ -792,8 +804,32 @@ void ECAM452::on_values_(uint16_t first, const std::vector<uint32_t> &values) {
     case TEL_COUNT_TEA:
       publish_change(this->total_tea_sensor_, word(0));
       break;
-    case TEL_USER1_CUPS:
+    case TEL_USER_CUPS:
       publish_change(this->cups_user_1_sensor_, word(0));
+      publish_change(this->cups_other_users_sensor_, word(1));
+      break;
+    case TEL_RINSES:
+      publish_change(this->rinses_sensor_, word(0));
+      break;
+    case TEL_BREW_UNIT_CLEANINGS:
+      publish_change(this->brew_unit_cleanings_sensor_, word(0));
+      break;
+    case TEL_SINCE_CLEANING:  // hot, cold
+      publish_change(this->brews_since_cleaning_sensor_, word(0) + word(1));
+      break;
+    case TEL_TO_GO:
+      publish_change(this->total_to_go_sensor_, word(0));
+      break;
+    case TEL_ICED:
+      publish_change(this->total_iced_sensor_, word(0));
+      break;
+    case TEL_METER:
+      publish_change(this->total_energy_sensor_, word(0) / 1000.0f);
+      publish_change(this->total_beans_sensor_, word(1) / 10000.0f);
+      publish_change(this->operating_time_sensor_, word(2) / 60.0f);
+      publish_change(this->switch_ons_sensor_, word(3));
+      publish_change(this->rinse_water_sensor_, word(4) * ML_PER_PULSE_TOTAL / 1000.0f);
+      publish_change(this->total_cold_brew_sensor_, word(5));
       break;
     case TEL_SERIAL: {  // 19 ASCII bytes, the first one of each value first
       std::string serial;
