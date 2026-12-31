@@ -121,8 +121,8 @@ version differs from that in the machine:
 2. Turn the machine off and press **Install** at "Power Board Firmware". It takes some seconds. Settings and counters stay.
 
 All loads stay off during the installation. If the plug is pulled meanwhile, the ESP32 begins again when the machine has power, at most
-three times by itself and then with **Install**. If the machine does not answer, press **Install**, pull the plug and put it in again
-within 30 s. The ESP32 needs a supply of its own for that, for example USB with the 3.3 V of the machine disconnected.
+three times by itself and then with **Install**. If the machine does not answer or does not restart, press **Install**, pull the plug
+within 30 s and put it in again: the ESP32 remembers the installation, and the loader listens for 4 s.
 
 The power board needs the loader, which a probe writes once. `cargo make ota` in the repository of the firmware writes the file, if both
 repositories are beside each other. Another file replaces it with `file: firmware.update` in the `update:` block, next to the YAML file.

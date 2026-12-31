@@ -147,8 +147,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // --- Brewing and power ---
   void brew(uint8_t drink_id);
   void cancel();
-  void power_on() { this->ask_first_(Kind::POWER, {1}); }
-  void power_off() { this->ask_first_(Kind::POWER, {0}); }
+  void power_on() { this->ask_(Kind::POWER, {1}, Rank::URGENT); }
+  void power_off() { this->ask_(Kind::POWER, {0}, Rank::URGENT); }
   // Turn a machine in any kind of standby on, otherwise turn it off.
   void power_toggle();
 
@@ -215,6 +215,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // Whether the loader waits for a firmware.
   bool is_empty() const { return this->is_empty_; }
   bool is_silent() const { return this->is_silent_; }
+  // Whether an installation waits since before the start of this ESP32.
+  bool is_install_waiting() const { return this->is_install_waiting_ && !this->is_installing(); }
   // Version, empty while it is not known.
   const std::string &get_firmware() const { return this->firmware_; }
 
@@ -224,14 +226,16 @@ class ECAM452 : public Component, public uart::UARTDevice {
 
  protected:
   // --- Requests ---
+  enum class Rank : uint8_t { URGENT, OWN, TFT };
   struct Request {
     Kind kind;
     std::vector<uint8_t> content;
+    Rank rank;
   };
-  // Requests wait for the answer to the one before. A request that waits already is not added again.
-  void ask_(Kind kind, std::vector<uint8_t> content);
-  void ask_first_(Kind kind, std::vector<uint8_t> content);
-  void ask_display_(uint8_t operation, std::vector<uint8_t> data);
+  // Requests wait for the answer to the one before.
+  void ask_(Kind kind, std::vector<uint8_t> content, Rank rank = Rank::OWN);
+  void ask_display_(uint8_t operation, std::vector<uint8_t> data, Rank rank = Rank::TFT);
+  static bool is_brew(const Request &request);
   uint8_t send_(Kind kind, const std::vector<uint8_t> &content);  // returns the tag
   void end_request_();
   void run_requests_();
@@ -258,6 +262,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void begin_install_(Install step, uint32_t patience);
   void run_install_();
   void end_install_(const char *error);
+  void remember_install_(bool is_waiting);
   void say_hello_();
   void on_restart_(const std::vector<uint8_t> &content);
   void watch_link_();
@@ -314,6 +319,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   Installer installer_;
   Installer::Answers answers_;
   Install install_{Install::NONE};
+  ESPPreferenceObject install_pref_;
+  bool is_install_waiting_{false};
   const uint8_t *file_{nullptr};
   size_t file_length_{0};
   uint8_t install_tries_{0};

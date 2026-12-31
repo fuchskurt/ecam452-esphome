@@ -127,6 +127,9 @@ void ECAM452::setup() {
     for (uint8_t i = 0; i < USER_SLOTS; i++)
       this->users_[i].name = stored.names[i];
   }
+  this->install_pref_ = global_preferences->make_preference<bool>(0xECA45204);
+  if (!this->install_pref_.load(&this->is_install_waiting_))
+    this->is_install_waiting_ = false;
   this->bean_count_pref_ = global_preferences->make_preference<BeanCount>(0xECA45203);
   if (!this->bean_count_pref_.load(&this->bean_count_))
     this->bean_count_ = {};
@@ -136,7 +139,12 @@ void ECAM452::setup() {
   publish(this->wifi_state_text_sensor_, this->wlan_disabled_ ? "Disabled" : "Enabled");
 
   this->set_interval("keepalive", KEEPALIVE_INTERVAL_MS, [this] { this->send_keepalive_(); });
-  this->set_interval("beans", BEANS_INTERVAL_MS, [this] { this->send_beans_(); });
+  // The hello tells a start of the power board that was too short to be noticed.
+  this->set_interval("beans", BEANS_INTERVAL_MS, [this] {
+    this->send_beans_();
+    if (!this->is_silent_ && !this->is_installing())
+      this->say_hello_();
+  });
   // What is changed on the TFT is only seen by asking it; skip while brewing.
   this->set_interval("display", DISPLAY_INTERVAL_MS, [this] {
     if (this->idle_for_poll_())
@@ -207,6 +215,12 @@ void ECAM452::set_wlan_disabled(bool disabled) {
 // TX
 // ---------------------------------------------------------------------------
 
+// Whether a request starts a drink.
+bool ECAM452::is_brew(const Request &request) {
+  return request.kind == Kind::DISPLAY && request.content.size() >= 3 && request.content[0] == OP_RECIPE &&
+         request.content[2] == RECIPE_START;
+}
+
 uint8_t ECAM452::send_(Kind kind, const std::vector<uint8_t> &content) {
   this->tag_ = this->tag_ == 0xff ? 1 : this->tag_ + 1;  // 0 is that of the messages
   const std::vector<uint8_t> bytes = encode_packet({static_cast<uint8_t>(kind), this->tag_, content});
@@ -214,40 +228,49 @@ uint8_t ECAM452::send_(Kind kind, const std::vector<uint8_t> &content) {
   return this->tag_;
 }
 
-void ECAM452::ask_(Kind kind, std::vector<uint8_t> content) {
+// Whether `next` makes `waiting` superfluous: the same question, or another value for the same thing.
+static bool replaces(Kind kind, const std::vector<uint8_t> &next, const std::vector<uint8_t> &waiting) {
+  if (kind == Kind::BEANS || next == waiting)
+    return true;
+  if (kind == Kind::WRITE)
+    return next[0] == waiting[0] && next[1] == waiting[1];
+  if (kind == Kind::DISPLAY && next[0] == waiting[0])
+    return next[0] == OP_USER_ACTIVE || next[0] == OP_BEAN_ACTIVE || next[0] == OP_KEEPALIVE;
+  return false;
+}
+
+// What the user presses goes first, then what the power board knows itself: a TFT that does not answer must not hold
+// that up.
+void ECAM452::ask_(Kind kind, std::vector<uint8_t> content, Rank rank) {
   // Nobody listens.
-  if (this->is_installing() || this->is_silent_)
+  if (this->is_installing() || this->is_silent_) {
+    if (rank == Rank::URGENT)
+      ESP_LOGW(TAG, "The power board does not answer");
     return;
-  for (const Request &waiting : this->requests_) {
-    if (waiting.kind == kind && waiting.content == content)
-      return;
+  }
+  // The first one may be sent already.
+  const size_t sent = this->request_tries_ > 0 ? 1 : 0;
+  if (rank != Rank::URGENT) {
+    for (size_t i = sent; i < this->requests_.size(); i++) {
+      if (this->requests_[i].kind == kind && replaces(kind, content, this->requests_[i].content)) {
+        this->requests_.erase(this->requests_.begin() + i);
+        break;
+      }
+    }
   }
   if (this->requests_.size() >= REQUESTS_MAX) {
     ESP_LOGW(TAG, "Too many requests, dropping one of kind %u", static_cast<unsigned>(kind));
     return;
   }
-  // A TFT that does not answer must not hold up what the power board knows itself.
-  auto place = this->requests_.end();
-  if (kind != Kind::DISPLAY) {
-    place = std::find_if(this->requests_.begin() + (this->request_tries_ > 0 ? 1 : 0), this->requests_.end(),
-                         [](const Request &waiting) { return waiting.kind == Kind::DISPLAY; });
-  }
-  this->requests_.insert(place, {kind, std::move(content)});
+  size_t place = sent;
+  while (place < this->requests_.size() && this->requests_[place].rank <= rank)
+    place++;
+  this->requests_.insert(this->requests_.begin() + place, {kind, std::move(content), rank});
 }
 
-// Goes before the waiting requests, but not before the one that waits for its answer.
-void ECAM452::ask_first_(Kind kind, std::vector<uint8_t> content) {
-  if (this->is_installing() || this->is_silent_) {
-    ESP_LOGW(TAG, "The power board does not answer");
-    return;
-  }
-  const size_t place = this->request_tries_ > 0 && !this->requests_.empty() ? 1 : 0;
-  this->requests_.insert(this->requests_.begin() + place, {kind, std::move(content)});
-}
-
-void ECAM452::ask_display_(uint8_t operation, std::vector<uint8_t> data) {
+void ECAM452::ask_display_(uint8_t operation, std::vector<uint8_t> data, Rank rank) {
   data.insert(data.begin(), operation);
-  this->ask_(Kind::DISPLAY, std::move(data));
+  this->ask_(Kind::DISPLAY, std::move(data), rank);
 }
 
 void ECAM452::run_requests_() {
@@ -258,7 +281,7 @@ void ECAM452::run_requests_() {
   if (this->request_tries_ > 0 && millis() - this->last_request_ms_ < (this->is_refused_busy_ ? RETRY_MS : wait))
     return;
   // A drink is not asked for twice: only the answer may be lost.
-  const bool is_drink = request.kind == Kind::DISPLAY && request.content[0] == OP_RECIPE;
+  const bool is_drink = is_brew(request);
   if (this->request_tries_ >= REQUEST_TRIES || (this->request_tries_ > 0 && is_drink && !this->is_refused_busy_)) {
     ESP_LOGW(TAG, "No answer to a request of kind %u, operation %02x", static_cast<unsigned>(request.kind),
              request.content.empty() ? 0 : request.content[0]);
@@ -377,17 +400,22 @@ void ECAM452::brew(uint8_t drink_id) {
 
 void ECAM452::cancel() {
   this->pending_brew_id_ = 0;
+  // A drink that was not sent yet is only forgotten.
+  for (size_t i = this->request_tries_ > 0 ? 1 : 0; i < this->requests_.size(); i++) {
+    if (is_brew(this->requests_[i])) {
+      this->requests_.erase(this->requests_.begin() + i);
+      this->active_brew_id_ = 0;
+      return;
+    }
+  }
   // The cancel request is derived from the brew request, so only a brew started here can be cancelled.
   const BrewCmd *cmd = find_brew(this->active_brew_id_);
   if (cmd == nullptr) {
     ESP_LOGW(TAG, "Cancel: no brew started from here");
     return;
   }
-  std::vector<uint8_t> data = brew_data(*cmd, this->active_user_slot_, true);
-  data.insert(data.begin(), OP_RECIPE);
-  this->ask_first_(Kind::DISPLAY, std::move(data));
-  this->active_brew_id_ = 0;
-  this->brew_seen_dispensing_ = false;
+  // The brew counts until the TFT has accepted this, or until it ends, so that the button works again.
+  this->ask_display_(OP_RECIPE, brew_data(*cmd, this->active_user_slot_, true), Rank::URGENT);
 }
 
 void ECAM452::power_toggle() {
@@ -400,7 +428,7 @@ void ECAM452::power_toggle() {
 
 void ECAM452::send_brew_recipe_(uint8_t drink_id) {
   if (const BrewCmd *cmd = find_brew(drink_id))
-    this->ask_display_(OP_RECIPE, brew_data(*cmd, this->active_user_slot_));
+    this->ask_display_(OP_RECIPE, brew_data(*cmd, this->active_user_slot_), Rank::URGENT);
 }
 
 // Send the recipe that waits for the machine once it is ready.
@@ -500,6 +528,10 @@ void ECAM452::on_answer_(const Request &request, const std::vector<uint8_t> &con
     }
     case Kind::DISPLAY:
       if (content.size() >= 2 && content[0] == static_cast<uint8_t>(Outcome::DONE)) {
+        if (request.content.size() >= 3 && request.content[0] == OP_RECIPE && request.content[2] == RECIPE_CANCEL) {
+          this->active_brew_id_ = 0;
+          this->brew_seen_dispensing_ = false;
+        }
         this->on_display_(content[1], content.data() + 2, content.size() - 2);
         return;
       }
@@ -809,6 +841,7 @@ bool ECAM452::install(const uint8_t *file, size_t length) {
   this->is_empty_ = false;
   // A power board without a firmware is in its loader already.
   this->restarts_left_ = this->is_silent_ ? 0 : RESTARTS;
+  this->remember_install_(this->is_silent_);
   if (this->is_silent_) {
     this->write_array(OLD_RESTART, sizeof(OLD_RESTART));
     this->begin_install_(Install::RUNNING, REPLUG_MS);
@@ -817,6 +850,15 @@ bool ECAM452::install(const uint8_t *file, size_t length) {
   }
   this->is_silent_ = true;
   return true;
+}
+
+// The plug of the machine is that of this ESP32, too, so the installation goes on after its start.
+void ECAM452::remember_install_(bool is_waiting) {
+  if (this->is_install_waiting_ == is_waiting)
+    return;
+  this->is_install_waiting_ = is_waiting;
+  this->install_pref_.save(&this->is_install_waiting_);
+  global_preferences->sync();
 }
 
 void ECAM452::begin_install_(Install step, uint32_t patience) {
@@ -878,6 +920,7 @@ void ECAM452::run_install_() {
     ESP_LOGW(TAG, "The power board does not restart: pull the plug and put it in again within %u s",
              (unsigned) (REPLUG_MS / 1000));
     this->restarts_left_ = 0;
+    this->remember_install_(true);
     this->begin_install_(Install::RUNNING, REPLUG_MS);
     return;
   }
@@ -891,6 +934,7 @@ void ECAM452::run_install_() {
 }
 
 void ECAM452::end_install_(const char *error) {
+  this->remember_install_(false);
   if (error == nullptr) {
     ESP_LOGI(TAG, "The firmware is sent, the power board starts it");
   } else {
@@ -905,14 +949,7 @@ void ECAM452::end_install_(const char *error) {
   this->has_state_ = false;
 }
 
-// Version of this component (3) and the MAC address, which the machine shows in its menu.
-void ECAM452::say_hello_() {
-  std::vector<uint8_t> content = {2, 0, 0};
-  uint8_t mac[6];
-  get_mac_address_raw(mac);
-  content.insert(content.end(), mac, mac + 6);
-  this->send_(Kind::HELLO, content);
-}
+void ECAM452::say_hello_() { this->send_(Kind::HELLO, {}); }
 
 // [version of the messages] [major] [minor] [patch] [cause of the reset]
 void ECAM452::on_hello_(const std::vector<uint8_t> &content) {

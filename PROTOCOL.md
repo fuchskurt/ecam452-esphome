@@ -20,7 +20,7 @@ Each request has a new tag from 1 to 255. Its answer has the same tag and the ki
 
 | kind | request | content                             | content of the answer                                                  |
 | ---- | ------- | ----------------------------------- | ---------------------------------------------------------------------- |
-| `01` | hello   | `[version 3][MAC 6]`                | `[version of the messages, 1][firmware 3][cause of the reset]`         |
+| `01` | hello   |                                     | `[version of the messages, 1][firmware 3][cause of the reset]`         |
 | `02` | restart | `b0 07`                             | `[outcome]`, then the loader takes an update                           |
 | `03` | power   | `00` off, `01` on                   | `[outcome]`                                                            |
 | `04` | read    | `[number 2][count 1-40]`            | `[number 2][values 4 each]`                                            |
@@ -31,7 +31,7 @@ Each request has a new tag from 1 to 255. Its answer has the same tag and the ki
 | outcome | meaning                                                                          |
 | ------- | -------------------------------------------------------------------------------- |
 | 0       | done                                                                             |
-| 1       | refused. Power needs remote control in the settings of the machine, a restart the standby |
+| 1       | refused. Power needs remote control in the settings of the machine, a restart the standby and stored settings |
 | 2       | busy, another request waits for the TFT                                          |
 | 3       | the TFT did not answer within 500 ms                                             |
 
@@ -42,12 +42,13 @@ The power board sends two messages by itself, with the tag 0:
 | `40` | state   | see below, within 0.1 s after a change and at least once per second                      |
 | `41` | notice  | `[operation][subcode][data]`, what the TFT sends without a request                       |
 
-This component sends one request after the other and waits for each answer. What the power board knows itself goes before requests for the TFT.
+This component sends one request after the other and waits for each answer. What the user presses goes first, and what the power board knows itself
+goes before requests for the TFT.
 A request is sent up to five times, but a drink only again after "busy", because its answer may be what was lost. The power board counts as
 silent after 5 s. An ESP32 that is silent for 120 s is an alarm on the display, until its next packet.
 
 The loader of the power board has [packets of its own](https://github.com/fuchskurt/ecam452_rust/blob/HEAD/docs/update.md), see
-`components/ecam452/installer.h`. It listens for 500 ms after a restart.
+`components/ecam452/installer.h`. It listens for 500 ms after a restart, and for 4 s after the supply came on.
 
 ## State
 

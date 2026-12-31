@@ -105,7 +105,7 @@ std::vector<uint8_t> brew_data(const BrewCmd &cmd, uint8_t user_slot, bool cance
   // The table has the requests of user profile 1.
   data.back() = recipe_tail(user_slot, RECIPE_PREPARE);
   if (cancel)
-    data[1] = 0x02;
+    data[1] = RECIPE_CANCEL;
   return data;
 }
 

@@ -134,6 +134,9 @@ struct BrewCmd {
   const char *hex;
 };
 const BrewCmd *find_brew(uint8_t id);
+// Second byte of a recipe that is a drink.
+static constexpr uint8_t RECIPE_CANCEL = 2;
+static constexpr uint8_t RECIPE_START = 3;
 // Last byte of a recipe: the user profile and what to do with the recipe.
 static constexpr uint8_t RECIPE_RESET = 0;
 static constexpr uint8_t RECIPE_SAVE = 1;

@@ -61,6 +61,11 @@ void FirmwareUpdate::loop() {
     this->heard_ = this->since_;
     return;
   }
+  // The machine and this ESP32 were unplugged for an installation. The loader listens only at the start.
+  if (this->parent_->is_install_waiting()) {
+    this->perform(true);
+    return;
+  }
   // An installation that has lost its supply goes on by itself.
   if (this->parent_->is_empty() && this->repairs_ < REPAIRS) {
     this->repairs_++;
