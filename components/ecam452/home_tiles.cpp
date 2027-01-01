@@ -146,14 +146,20 @@ void HomeTiles::press_(uint8_t number) {
   if (action == nullptr)
     return;
   ESP_LOGI(TAG, "Tile %u: %s %s", number + 1, action, place.choice.entity.c_str());
+  // An event needs no permission in Home Assistant. The blueprint switches, and only what the user has chosen there.
   api::HomeassistantActionRequest request;
-  request.service = ProgmemStringRef(StringRef(action));
-  request.data.init(1);
-  auto &entry = request.data.emplace_back();
-  entry.key = ProgmemStringRef(StringRef("entity_id"));
-  entry.value = ProgmemStringRef(StringRef(place.choice.entity));
+  request.is_event = true;
+  request.service = ProgmemStringRef(StringRef("esphome.ecam452_tile"));
+  request.data.init(2);
+  const auto add = [&request](const char *key, const char *value) {
+    auto &entry = request.data.emplace_back();
+    entry.key = ProgmemStringRef(StringRef(key));
+    entry.value = ProgmemStringRef(StringRef(value));
+  };
+  add("entity_id", place.choice.entity.c_str());
+  add("action", action);
   if (!api::global_api_server->send_homeassistant_action(request))
-    this->parent_->tell_request("Tile failed: Home Assistant did not take the action");
+    this->parent_->tell_request("Tile failed: Home Assistant did not take the touch");
 }
 
 }  // namespace esphome::ecam452

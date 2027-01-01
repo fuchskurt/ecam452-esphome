@@ -173,8 +173,8 @@ The ESP32 reports low beans to the power board, which warns at the display, too.
 
 ### Tiles on the display
 
-The display shows up to 18 entities of Home Assistant after a touch in the standby, on three pages with six tiles each. A swipe to the left or
-right turns the page, and a page without tiles is left out. Write the name of an entity into `Display Tile 1` to `Display Tile 18`, such as
+The display shows up to 18 entities of Home Assistant after a touch in the standby: the first three as square tiles below the large time, the
+others on pages with six tiles each. A swipe to the left or right turns the page, and a page without tiles is left out. Write the name of an entity into `Display Tile 1` to `Display Tile 18`, such as
 `light.kitchen`. It works at once, without a new firmware, and is kept. A display with a firmware before these pages shows the first six.
 
 Without writing names, the blueprint [display_tiles.yaml](homeassistant/display_tiles.yaml) has a list to search for each tile:
@@ -191,7 +191,9 @@ Without writing names, the blueprint [display_tiles.yaml](homeassistant/display_
 - A window or a door is open or closed, and other binary sensors have words that fit to their device class. Numbers get at most two decimals
   below 10 and one above, with the sign of the language of the display.
 - Names have room for 24 bytes, values for 16 and units for 8.
-- **Permission:** in Home Assistant open the ESPHome integration, the options of this device, and allow it to perform actions.
+- **Switching:** a touch is the event `esphome.ecam452_tile` with `entity_id` and `action`. The automation of the blueprint does it, and only for
+  the entities that were chosen there. The option of ESPHome that lets a device perform actions can stay off. Without the blueprint an automation
+  of your own has to follow the event.
 
 While Home Assistant is not connected the display shows no tiles. An entity that is not available keeps its last value, which is shown as an
 old one. The clock of the display comes from Home Assistant, too.
