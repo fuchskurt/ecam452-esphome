@@ -45,6 +45,8 @@ inline uint32_t crc32(const uint8_t *data, size_t length) {
 
 class Installer {
  public:
+  // Bit of the state of the loader: there is a whole firmware.
+  static constexpr uint8_t WHOLE_BIT = 2;
   enum class State : uint8_t {
     IDLE,
     KNOCKING,  // it waits for the loader
@@ -189,9 +191,8 @@ class Installer {
  protected:
   static constexpr size_t PAGE = 2048;
   static constexpr uint8_t LOADER_VERSION = 1;
-  // Bits of the state of the loader: the request is done, and there is a whole firmware.
+  // Bit of the state of the loader: the request is done.
   static constexpr uint8_t DONE_BIT = 1;
-  static constexpr uint8_t WHOLE_BIT = 2;
   static constexpr uint8_t TRIES = 8;
   static constexpr uint32_t ANSWER_MS = 500;
   // The loader listens 500 ms after a reset, and finds the next request after a pause of 30 ms.

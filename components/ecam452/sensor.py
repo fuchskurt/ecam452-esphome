@@ -154,13 +154,7 @@ TYPES = {
     "milk_coffee_water": _counter("mdi:coffee", unit_of_measurement=UNIT_MILLILITRE),
     # Water that was turned into steam for milk.
     "steam_water": _counter("mdi:kettle-steam", unit_of_measurement=UNIT_MILLILITRE),
-    # Recommended grinder dial from the BeanAdapt wizard.
-    "bean_dial": sensor.sensor_schema(
-        accuracy_decimals=0,
-        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-        icon="mdi:cog",
-    ),
-    # Diagnostics packet
+    # What the state of the machine tells
     "boiler_temperature": _measured(
         "mdi:thermometer",
         unit_of_measurement=UNIT_CELSIUS,
@@ -216,6 +210,15 @@ TYPES = {
         unit_of_measurement=UNIT_SECOND,
         device_class=DEVICE_CLASS_DURATION,
     ),
+    # Amounts of the running or last drink.
+    "drink_coffee": _measured("mdi:coffee", unit_of_measurement=UNIT_MILLILITRE),
+    "drink_milk": _measured(
+        "mdi:cup", accuracy_decimals=1, unit_of_measurement=UNIT_SECOND
+    ),
+    "drink_water": _measured("mdi:cup-water", unit_of_measurement=UNIT_MILLILITRE),
+    # Errors of both connections of the power board since its start.
+    "damaged_display": _counter("mdi:lan-disconnect"),
+    "damaged_module": _counter("mdi:lan-disconnect"),
     "until_off": _measured(
         "mdi:timer-off",
         unit_of_measurement=UNIT_MINUTE,

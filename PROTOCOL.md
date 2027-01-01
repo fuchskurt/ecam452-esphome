@@ -3,7 +3,9 @@
 De'Longhi Eletta Explore ECAM450/ECAM452 with [our own firmware](https://github.com/fuchskurt/OpenHAF/tree/main/devices/coffee/ecam452) on the power board (STM32)
 and on the display board, and an ESP32-C6 in place of the factory WiFi module. The factory firmware does not know this protocol.
 
-The port has 500000 baud, 8N1.
+The power board is the centre: it has the recipes, profiles, beans, favourites and settings. Display board and ESP32 are two equal clients.
+[protocol.md](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/protocol.md) of the firmware has all numbers, limits and
+drinks. This page has what the component uses of it.
 
 ## Packets
 
@@ -15,180 +17,102 @@ The body between the zeros has none itself: a code byte in front of it and in th
 the end (COBS). The CRC-32/MPEG-2 covers kind, tag and content. A content has at most 180 bytes, numbers are little endian.
 `components/ecam452/packet.h` has both directions.
 
-Each request has a new tag from 1 to 255. Its answer has the same tag and the kind with the bit `0x80`.
+## Connection
 
-| kind | request | content                             | content of the answer                                                  |
-| ---- | ------- | ----------------------------------- | ---------------------------------------------------------------------- |
-| `01` | hello   |                                     | `[version of the messages, 2][firmware 3][cause of the reset]`         |
-| `02` | restart | `b0 07`                             | `[outcome]`, then the loader takes an update                           |
-| `03` | power   | `00` off, `01` on                   | `[outcome]`                                                            |
-| `04` | read    | `[number 2][count 1-40]`            | `[number 2][values 4 each]`                                            |
-| `05` | write   | `[number 2][value 4]`               | `[number 2][outcome]`                                                  |
-| `06` | beans   | `01` while few are left, else `00`  | `[outcome]`, holds for 120 s                                           |
-| `07` | display | `[data]`, for the display board     | `[outcome][answer of the display board, up to 179 bytes]`              |
-| `08` | command | `[function code][action][recipe]`   | `[outcome][action][errors of the recipe]`                              |
+The firmware has 2000000 baud, 8N1. The loader of the power board and a firmware with older messages have 500000 baud.
 
-| outcome | meaning                                                                          |
-| ------- | -------------------------------------------------------------------------------- |
-| 0       | done                                                                             |
-| 1       | refused. Power and command need remote control in the settings of the machine, a restart the standby and stored settings |
-| 2       | busy, another request waits for the display board                                |
-| 3       | the display board did not answer within 1 s                                      |
+- **Search:** after the start, and after 5 s without a packet, a Hello goes out at both rates in turn, 60 ms each, 2000000 baud first. Every 7 s the
+  loader is asked instead at 500000 baud, as one without a firmware answers only its own packets, and only after a pause of 30 ms. The first
+  packet that is understood gets a Hello at once, because the loader of the display board listens only for 500 ms after the start.
+- **Versions:** the answer to Hello has the same layout in all versions. This component has version 1 of the messages. A firmware with another one
+  gets only Hello, Restart and the updates of the display board.
+- **Requests:** one goes after the other. Without an answer for 200 ms it is repeated with the same tag, at most five times. The power board does
+  it once for its tag, so a repeated Brew makes one drink.
+- **Restart of the power board:** a state with the tag 0 asks for a Hello. All values come again after it.
+- **Loader:** it has [packets of its own](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/update.md), see
+  `components/ecam452/installer.h`. It listens for 500 ms after a restart, and for 4 s after the supply came on. An update sends the Restart at the
+  rate of the firmware and everything for the loader at 500000 baud. Then the search begins again.
 
-The power board sends two messages by itself, with the tag 0:
+`components/ecam452/link.h` has all of it but the update.
 
-| kind | message | content                                                                                  |
-| ---- | ------- | ---------------------------------------------------------------------------------------- |
-| `40` | state   | see below, within 0.1 s after a change and at least once per second                      |
-| `41` | notice  | what the display board sends without a request                                           |
+## Requests
 
-This component sends one request after the other and waits for each answer. What the user presses goes first. Requests `07` for the display
-board run beside the others.
-A request is sent up to five times, but a drink only once, because its answer may be what was lost. The power board counts as
-silent after 5 s. An ESP32 that is silent for 120 s is an alarm in the state, until its next packet.
+An answer has the tag of its request and the kind plus `80`. Its first byte is the outcome, but that of Hello.
 
-The loader of the power board has [packets of its own](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/update.md), see
-`components/ecam452/installer.h`. It listens for 500 ms after a restart, and for 4 s after the supply came on.
+| kind | request | content                                                                        | answer                                   |
+| ---- | ------- | ------------------------------------------------------------------------------ | ---------------------------------------- |
+| `01` | Hello   |                                                                                | `[version 1][firmware 3][cause of the reset]` |
+| `02` | Restart | `b0 07`                                                                        | `[outcome]`, then the loader runs        |
+| `03` | Run     | `6a` on, `6b` off, `6d` rinse, `6e` cleaning of the milk, `6f` descaling, `71` new filter, `74` emptying, `79` removal of the brew unit | `[outcome]` |
+| `04` | Act     | 1 confirm, 2 more, 3 stop                                                      | `[outcome]`                              |
+| `05` | Set     | `[first number 2][values 4 each]`                                              | `[outcome]`                              |
+| `06` | Beans   | 1 while few are left, else 0. After each Hello and each change                 | `[outcome]`                              |
+| `07` | Display | for the display board                                                          | `[outcome][its answer]`                  |
+| `08` | Brew    | `[key 2]` for the recipe of the power board, or `[recipe 4]`                   | `[outcome]`                              |
+| `09` | Recipe  | `[key 2]`                                                                      | `[outcome][recipe 4]`                    |
+| `0a` | Keep    | `[recipe 4]` stores it, `[key 2]` goes back to that of the firmware            | `[outcome]`                              |
+
+| outcome | meaning                                 | outcome | meaning                              |
+| ------- | --------------------------------------- | ------- | ------------------------------------ |
+| 0       | done                                    | 5       | no room for another changed recipe   |
+| 1       | not allowed: no remote control, or for a Restart not in standby or unstored settings | 6 | the machine is not ready |
+| 2       | another `07` waits for the display board | 7      | another accessory is needed          |
+| 3       | the display board did not answer in 1 s | 8       | the tank may not have enough water   |
+| 4       | a value is not valid                    | 9       | no room in the grounds container     |
+| 10      | the ready machine had a fault, which is acknowledged now: the next request can start | | |
+
+After a refused Set a Hello brings all values again, so that the entities show those of the power board.
+
+- **Key:** byte 0 has the number of the drink, 1 to 50, and the profile in bits 6 and 7. Byte 1 has the size: 0 small, 1 medium, 2 large.
+- **Recipe:** the key, with the strength in bits 2 to 4 and the temperature of the tea in bits 5 and 6 of byte 1. Byte 2 is the coffee of each brewing in
+  ml. Byte 3 is the milk in steps of 0.5 s, or the water in steps of 5 ml.
+
+The recipe that the entities show is asked for when the drink, the size or the profile changes, and when its changed recipe does.
 
 ## State
 
-| byte   | meaning                                                                   |
-| ------ | ------------------------------------------------------------------------- |
-| 0      | accessory                                                                 |
-| 1      | `0x01` water spout, `0x02` brew unit pressed, `0x04` brew unit not home, `0x08` grounds container missing, `0x10` tank missing, `0x40` water low, `0x80` tank full |
-| 2, 3   | state and sub-state, see below                                            |
-| 4      | progress in %                                                             |
-| 5      | alarms 1: `0x01` water empty, `0x02` grounds full, `0x04` descale, `0x08` filter used up, `0x10` ground too fine, `0x20` no beans, `0x40` service, `0x80` boiler or its sensor |
-| 6      | alarms 2: `0x01` too much coffee, `0x02` brew unit fault, `0x10` no water flow, `0x20` tank missing, `0x40` milk carafe needs cleaning |
-| 7      | alarms 3: `0x01` tank not full (usual), `0x08` brew unit missing, `0x10` a drink waits for beans |
-| 8      | alarms 4: `0x04` radio module, `0x20` settings memory                     |
-| 9      | fault code, else the last one                                             |
-| 10     | loads: `0x01` motor up, `0x02` motor home, `0x04` heater, `0x08` pump, `0x10` grinder, `0x40` boiler valve, `0x80` outlet valve |
-| 11     | `0x80` auxiliary supply                                                   |
-| 12-15  | number that differs after a change of a parameter. The component then reads them again |
-| 16     | power of the heater in %, full power is V² / 37.8 ohms                    |
-| 17     | mains frequency in Hz, 0 without mains                                    |
-| 18     | flow in 0.1 ml/s, only while the boiler heats the water                   |
-| 19, 20 | thickness of the last puck and the wanted one, in encoder edges           |
-| 21-24  | temperature and target of the boiler in 0.1 degrees C, target 0 for none  |
-| 25-26  | mains voltage in V                                                        |
-| 27-28  | position of the brew unit in encoder edges above home, about 485 at the top |
-| 29-30  | water of the current or last pump job in ml                               |
-| 31-32  | water above the low mark in ml                                            |
-| 33-34  | seconds until auto-off                                                    |
-| 35     | what the program waits for: 0 nothing, 1 a confirmation, 2 fresh water in the tank, 3 an empty tank, 4 an empty cup, 5 no cup, 6 a full tank and an empty grounds container, 7 coffee, 8 a look at the brew unit behind the tank, 9 tank, grounds container or accessory in its place. Absent in older firmware |
+Kind `40` comes within 0.1 s after a change of its first 14 bytes, and at least once per second. Its tag is 1 after a Hello since the start of the
+power board, else 0.
 
-| state  | meaning                                | state  | meaning                      |
-| ------ | -------------------------------------- | ------ | ---------------------------- |
-| `0x00` | standby                                | `0x0c` | cleaning of the milk carafe  |
-| `0x01` | turning on, heating                    | `0x0e` | first filling, new filter    |
-| `0x02` | turning off                            | `0x0f` | emptying                     |
-| `0x04` | descaling                              | `0x1c` | cold rinse before a drink    |
-| `0x05` | steam                                  | `0x1d` | hot rinse before a drink     |
-| `0x06` | brew unit blocked                      | `0x1e` | brew unit missing            |
-| `0x07` | ready, or coffee                       | `0x1f` | care of the brew unit        |
-| `0x08` | rinsing                                | `0x32` | factory reset                |
-| `0x0a` / `0x0b` | milk / hot water              |        |                              |
+| byte   | meaning                                                                                     |
+| ------ | ------------------------------------------------------------------------------------------- |
+| 0      | function: `00` waits for the mains, `01` drink, `67` ready, `69` standby, `6c` first filling, `70` brew unit blocked, `72` factory reset, `73` brew unit missing, `75` no water, and those of Run |
+| 1      | number of the running drink, else 0                                                         |
+| 2      | step: 0 none, 1 heating, 2 grinding, 3 brew unit, 4 pre-infusion, 5 coffee, 6 milk, 7 water, 8 rinse, 9 descaling, 10 drying, 11 dripping, 12 waits for the user, 13 more is possible, 14 storing |
+| 3      | progress in %                                                                               |
+| 4      | question: 0 nothing, 1 confirmation, 2 fresh water, 3 empty tank, 4 empty cup, 5 no cup, 6 full tank and empty grounds container, 7 coffee, 8 brew unit, 9 parts in their places, 10 end of the program |
+| 5      | accessory: 0 none, 1 water spout, 2 hot milk, 4 hot milk in cleaning position, 5 not recognised, 6 cold milk, 7 cold milk in cleaning position |
+| 6      | `01` tank in place, `02` grounds container in place, `04` water low, `08` tank full, `10` brew unit home, `20` brew unit pressed |
+| 7      | fault that is present, else 0. The value 60 has the last one                                |
+| 8-11   | alarms, see `ecam452_protocol.h`                                                            |
+| 12     | loads: `01` motor up, `02` motor home, `04` boiler, `08` pump, `10` grinder, `20` auxiliary supply, `40` boiler valve, `80` outlet valve |
+| 13     | display board: 0 silent, 1 loader, 2 firmware                                               |
+| 14-18  | power of the boiler in %, mains frequency in Hz, flow in 0.1 ml/s, last and expected thickness of the coffee in encoder edges |
+| 19-22  | temperature and target of the boiler in 0.1 degrees C                                       |
+| 23-32  | mains voltage in V, position of the brew unit, water of the pump job in ml, water above the low mark in ml, seconds until auto-off |
+| 33-38  | coffee in ml, milk in 0.1 s and water in ml of this drink                                   |
+| 39-42  | damaged messages of the display board and of this module                                    |
+| 43     | how often the hopper was filled up at the display, wrapping. Beans Left begins anew when it grows |
 
-- Standby is always `state=0x00`. The sub-state is 1 for the first 10 s, 2 afterwards, and 3 to 5
-  while the tank or container is out, or the machine wakes up.
-- The ready machine is `state=0x07 sub=0x00 prog=0`.
-- Progress is only meaningful while a drink is dispensing.
+The full power of the boiler is V² / 37.8 ohms.
 
-Accessory: `0x00` none, `0x01` water spout, `0x02` hot milk carafe, `0x04`
-hot carafe in cleaning position, `0x05` not recognised, `0x06` cold milk carafe, `0x07` cold carafe
-in cleaning position.
+## Changed values
 
-Fault codes: `01` brew unit missing, `02` blocked, `07` too far, `08` too long, `09` its switches, `0b`
-stopped, `0c` too many tries, `15` and `16` no water flow, `17` tank empty, `29` boiler sensor, `2a`
-boiler does not heat as expected.
+Kind `42` has records `[first number 2][count 1][values 4 each]`. The power board sends all values after a Hello, and each changed one by itself.
+The component acknowledges each message with the kind `c2`, the same tag and no content, else it comes again after 200 ms. A message
+without a record only asks for a sign of life. Nothing is read by a timer.
 
-Cause of the reset: `0x01` low power, `0x02` window watchdog, `0x04` watchdog, `0x08` software, `0x10` power on, `0x20` reset pin,
-`0x40` option bytes.
+| number            | values                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| 5, 16, 17         | water hardness, temperature of the coffee, auto-off                                  |
+| 18                | switches: bit 2 tones, bit 4 energy saving, bit 7 a water filter in the tank. A Set has only these bits |
+| 27                | radio module: bit 0 on, bit 1 remote control                                         |
+| 9000              | a byte each: active profile, active beans from 1 on or 0, brightness of the display in % |
+| 9001-9047         | changed recipes, 0 for a free place                                                  |
+| 9048 + 6 × profile | name (4 values, UTF-8), favourites (2 values, a bit for each drink)                 |
+| 9072 + 6 × place  | name of the beans (4 values), then a byte each: dial of the grinder, temperature + 1, strength: 1 stronger, 2 weaker |
 
-## Parameters
-
-Requests `04` and `05` have these external numbers.
-
-| number   | name            | encoding                                 |
-| -------- | --------------- | ---------------------------------------- |
-| `0x002d` | radio_conf      | bit 0 WLAN on, bit 1 remote control; do not modify |
-| `0x0032` | water hardness  | 0-3 = level 1-4                          |
-| `0x003d` | temperature     | 0 low, 1 medium, 2 high                  |
-| `0x003e` | auto-off        | 0 = 15 min, 1 = 30 min, 2 = 1 h, 3 = 3 h |
-| `0x003f` | user_conf       | bit 4 energy saving, bit 2 beep, bit 7 water filter |
-| `0x00d2` | PIN             | plain decimal (`0x000004d2` = 1234)      |
-
-| number   | values                                                                   |
-| -------- | ----------------------------------------------------------------------- |
-| `0x0028` | 0: grounds container in %; 1: portions that still fit                   |
-| `0x002a` | 0: descale level in %; 1: filter level in %                             |
-| `0x0064` | 0: limescale counter; 1: grounds counter, full at 562                   |
-| `0x0069` | 0: descale cycles; 1: all water in pulses                               |
-| `0x006c` | 0: filter replacements; 1: pulses through the filter, used up at 100000 |
-| `0x006f` | dH, mirrors the water-hardness setting                                  |
-| `0x0072` | 0: rinses                                                               |
-| `0x0073` | 0: cleanings of the milk carafe                                         |
-| `0x0074` | 0: drinks since the descaling became due                                |
-| `0x0075` | 0: cleanings of the brew unit                                           |
-| `0x00cd` | serial number, 19 ASCII bytes                                           |
-| `0x01ae` | since the last cleaning of the brew unit, 0: hot coffees; 1: cold ones  |
-| `0x0bb8` | 0: all coffees without milk; 1: with milk; 2: hot water; 3: milk; 4: black coffees; 5: espresso; 6: coffee; 7: long coffee; 8: doppio più; 9: americano |
-| `0x0bc2` | 0: cappuccino; 1: latte macchiato; 2: caffelatte; 3: flat white; 4: espresso macchiato; 5: hot milk; 6: cappuccino doppio più |
-| `0x0bca` | 1: hot water                                                            |
-| `0x0bd1` | 0: tea                                                                  |
-| `0x0be7` | 0: drinks to go                                                         |
-| `0x59da` | pulses, 2: coffee without milk and its water; 3: coffee of drinks with milk; 4: steam |
-| `0xa7f8` | 0: iced coffees                                                         |
-| `0xa802` | 0: cups with user profile 1; 1: with the others                         |
-| `0xfa00` | 0: energy of the boiler in Wh; 1: ground coffee in 0.1 g; 2: minutes on; 3: times switched on; 4: water for rinses in pulses; 5: cold brews |
-
-A pulse of the flow meter is 8/17 ml with the pump at full power, and 1/9 ml of water with steam.
-The machine shows its total with a mean of 0.4 ml.
-
-## Drinks
-
-Request `08` starts a drink with action 8, which refuses one without enough water or without room for its grounds, and stops the running
-drink with action 5. `components/ecam452/drinks.h` has the function code and the recipe of each drink. They start only while the machine is ready
-(`state=0x07 sub=0x00 prog=0`). A machine in standby is turned on with request `03` first.
-
-A recipe is a list of `[number][value]`. The values of 1, 9 and 15 have two bytes, the high one first, all others have one byte. A number
-may come once.
-
-| number | meaning                                                          | limits          |
-| ------ | ---------------------------------------------------------------- | --------------- |
-| 1      | coffee of each brewing in ml                                     | up to 1000      |
-| 2      | intensity, only for the counters                                 | up to 6         |
-| 8      | double, only for the counters                                    | 0, 1            |
-| 9      | milk in 0.1 s                                                    | 0, 30-1800      |
-| 12     | coffee before the milk                                           | 0, 1            |
-| 13     | temperature of the tea: 78, 86, 91 and 96 degrees C              | up to 3         |
-| 15     | water in ml                                                      | up to 1000      |
-| 29     | user profile, only for the counters                              |                 |
-| 30     | number of brewings                                               | up to 6         |
-| 31     | temperatures of its own, 3 for cold brew                         | up to 3         |
-| 32     | drink to go, only for the counters                               |                 |
-| 34     | dose of each brewing in 0.1 g, 0 or absent for ground coffee     | up to 140       |
-| 39     | rinse of the brew unit before the drink, if its temperature needs it | 0, 1        |
-
-| error  | meaning                                          |
-| ------ | ------------------------------------------------ |
-| `0x01` | a value is not valid                             |
-| `0x02` | the tank may not have enough water               |
-| `0x04` | no room for the grounds                          |
-| `0x10` | more water than a full tank has. The drink starts |
-
-| codes         | drinks                                                                                                 |
-| ------------- | ------------------------------------------------------------------------------------------------------ |
-| `03` to `0a`  | `03` espresso, `05` coffee, `06` long coffee, `07` doppio più, `0a` 2x espresso                        |
-| `0e` to `16`  | `0e` cappuccino, `0f` latte macchiato, `10` caffelatte, `11` flat white, `12` espresso macchiato, `13` hot milk, `14` cappuccino doppio più, `15` cappuccino reverse, `16` cortado |
-| `19` to `22`  | iced drinks. The code only chooses the counter                                                         |
-| `25` to `2e`  | `25` hot water, `29` americano, `2b` tea, `2c` coffee pot, `2e` brew over ice                          |
-| `32` to `36`  | cold brew: `32` coffee, `33` pot, `34` espresso, `35` latte, `36` cappuccino                           |
-
-The intensities 1 to 5 of `drinks.h` have doses of 7.5, 8.5, 9.5, 10.5 and 11.4 g, 2x espresso and the two doppio più 14 g. A drink with milk needs
-the milk carafe, a hot one `0x02` and a cold one `0x06`. Hot water and tea need the water spout `0x01`. All others work with any
-accessory: the water of an americano comes through the brew unit.
+Counters have lower numbers, see `publish_value_()` in `ecam452.cpp`.
 
 ## Display board
 
@@ -196,8 +120,8 @@ The content of request `07` is a message for the loader of the display board or 
 [documentation of the firmware](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/display-update.md) has all
 messages, and `components/ecam452/display_installer.h` uses them:
 
-- While no installation runs, `f5 01` asks for the version every 30 s. It keeps a loader for 10 s, so `f5 06` follows at once if the loader has a
-  firmware.
+- `f5 01` asks for the version after a Hello, and when byte 13 of the state changes. It keeps a loader for 10 s, so `f5 06` follows at once if the
+  loader has a firmware.
 - An installation asks with `f5 01`, restarts the firmware with `f5 02` if it runs, and repeats `f5 01` until the loader answers. Then come
   `f5 03` until the flash is erased, `f5 04` for each 160 bytes, `f5 05` until the firmware is checked and `f5 06`. It ends when the new
   version still answers 10 s after its first answer.
@@ -206,7 +130,4 @@ messages, and `components/ecam452/display_installer.h` uses them:
 - If the display does not answer for 15 s or does not restart, the installation is stored. `f5 01` then follows after the next start of the ESP32
   without a wait for the standby, because the loader listens for 500 ms.
 
-The factory firmware of the display had operations of its own for recipes, user profiles, favourites and BeanAdapt. Nothing sends them any more.
-
-While WLAN is disabled in the settings of the machine, the power board drives the EN-Pin (J1A pin 7) high. The port stays open for updates, but
-power and command are refused.
+While remote control is set to `kein Modul` at the display, the power board drives the EN-Pin (J1A pin 7) high. The port stays open for updates.
