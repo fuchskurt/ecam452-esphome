@@ -76,7 +76,7 @@ display, and checks each request.
 
 - `Machine:` Coffee Temperature, Auto-Off, Water Hardness, Energy Saving, Beep, Soft Beep, and of the display Language, Brightness, Brightness In
   Standby and Dark After.
-- `Display Tile 1` to `6`: see [Tiles](#tiles-on-the-display).
+- `Display Tile 1` to `18`: see [Tiles](#tiles-on-the-display).
 - `User Profile:` the active one of four profiles, and its name. Favorite Drinks lists its favourites.
 - `Recipe:` see [Recipes](#recipes).
 - `BeanAdapt:` see [Beans](#beans).
@@ -173,8 +173,9 @@ The ESP32 reports low beans to the power board, which warns at the display, too.
 
 ### Tiles on the display
 
-The display shows up to six entities of Home Assistant after a touch in the standby. Write the name of an entity into `Display Tile 1` to
-`Display Tile 6`, such as `light.kitchen`. It works at once, without a new firmware, and is kept.
+The display shows up to 18 entities of Home Assistant after a touch in the standby, on three pages with six tiles each. A swipe to the left or
+right turns the page, and a page without tiles is left out. Write the name of an entity into `Display Tile 1` to `Display Tile 18`, such as
+`light.kitchen`. It works at once, without a new firmware, and is kept. A display with a firmware before these pages shows the first six.
 
 Without writing names, the blueprint [display_tiles.yaml](homeassistant/display_tiles.yaml) has a list to search for each tile:
 

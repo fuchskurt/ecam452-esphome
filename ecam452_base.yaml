@@ -351,6 +351,30 @@ text:
       name: "Display Tile 5"
     tile_6:
       name: "Display Tile 6"
+    tile_7:
+      name: "Display Tile 7"
+    tile_8:
+      name: "Display Tile 8"
+    tile_9:
+      name: "Display Tile 9"
+    tile_10:
+      name: "Display Tile 10"
+    tile_11:
+      name: "Display Tile 11"
+    tile_12:
+      name: "Display Tile 12"
+    tile_13:
+      name: "Display Tile 13"
+    tile_14:
+      name: "Display Tile 14"
+    tile_15:
+      name: "Display Tile 15"
+    tile_16:
+      name: "Display Tile 16"
+    tile_17:
+      name: "Display Tile 17"
+    tile_18:
+      name: "Display Tile 18"
 
 button:
   - platform: ecam452
