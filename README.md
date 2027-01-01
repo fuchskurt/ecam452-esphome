@@ -147,8 +147,8 @@ update:
 ```
 
 1. Turn the machine off.
-2. Press **Install** at "Display Firmware". It takes less than a minute, and the display stays dark meanwhile. The lights of all four keys
-   blink. No drink can be started.
+2. Press **Install** at "Display Firmware". It takes less than a minute, and the display stays dark meanwhile. The lights of the four keys
+   show the progress from left to right, and all blink while there is no firmware. No drink can be started.
 
 The display has room for one firmware of at most 98288 bytes. The installation erases the old one first, so the display stays dark until the
 new one is complete. If the display or the ESP32 restarts meanwhile, the installation begins anew, at most three times. At the end the new
