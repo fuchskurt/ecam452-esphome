@@ -61,6 +61,9 @@ void FirmwareUpdate::loop() {
     this->heard_ = this->since_;
     return;
   }
+  // One after the other.
+  if (this->parent_->is_installing_display())
+    return;
   // The machine and this ESP32 were unplugged for an installation. The loader listens only at the start.
   if (this->parent_->is_install_waiting()) {
     this->perform(true);

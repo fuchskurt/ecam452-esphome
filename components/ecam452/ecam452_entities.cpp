@@ -27,7 +27,8 @@ void ECAM452Select::setup() {
 
 // Optimistic: a later read from the machine corrects a rejected write.
 void ECAM452Select::control(size_t index) {
-  this->publish_state(index);
+  if (this->type_ != SelectType::PROFILE && this->type_ != SelectType::BEANADAPT)
+    this->publish_state(index);
   switch (this->type_) {
     case SelectType::TEMPERATURE:
       this->parent_->set_temperature(index);
@@ -50,7 +51,7 @@ void ECAM452Select::control(size_t index) {
     case SelectType::RECIPE_INTENSITY:
     case SelectType::BEAN_ROAST:
     case SelectType::BEAN_TASTE:
-      break;  // inputs, read by the write / create actions
+      break;
   }
 }
 

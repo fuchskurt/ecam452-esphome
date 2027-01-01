@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "display_installer.h"
 #include "ecam452_protocol.h"
 #include "installer.h"
 #include "packet.h"
@@ -39,18 +40,6 @@
 #include <vector>
 
 namespace esphome::ecam452 {
-
-// Option list of a select whose entries are read from the machine at runtime, with the
-// dropdown position -> slot mapping (hidden placeholder slots make the two differ).
-struct DynamicOptions {
-  std::vector<std::string> names;  // backing storage: SelectTraits only keeps the pointers
-  std::vector<uint8_t> slots;
-
-  // Replace the select's options; returns false (and leaves the select alone) if unchanged.
-  bool apply(select::Select *sel, std::vector<std::string> &&new_names, std::vector<uint8_t> &&new_slots);
-  // Dropdown position of a slot, -1 if not listed.
-  int position_of(uint8_t slot) const;
-};
 
 // Publish a select state by option index. Never calls control(), so a value read from the
 // machine is not written straight back. Out-of-range indexes are ignored.
@@ -175,8 +164,9 @@ class ECAM452 : public Component, public uart::UARTDevice {
 
   // --- Brewing and power ---
   void brew(uint8_t drink_id);
+  // Stop the running drink, also one that was started at the machine.
   void cancel();
-  void power_on() { this->ask_(Kind::POWER, {1}, Rank::URGENT); }
+  void power_on();
   void power_off() { this->ask_(Kind::POWER, {0}, Rank::URGENT); }
   // Turn a machine in any kind of standby on, otherwise turn it off.
   void power_toggle();
@@ -197,47 +187,40 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // Machine PIN, a plain decimal value.
   void set_pin(uint32_t pin);
 
-  // --- Recipes (intensity 1 = extra light .. 5 = extra strong) ---
-  // Both read the stored recipe of the active user first and send it back as a whole. The volume
-  // is that of the coffee, or of the water for a drink without coffee.
-  void write_recipe(uint8_t drink_id, uint16_t volume_ml, uint8_t intensity);
-  void reset_recipe(uint8_t drink_id);
-  void read_recipe(uint8_t profile, uint8_t drink_id) { this->ask_display_(OP_RECIPE_READ, {profile, drink_id}); }
-  // Act on the drink selected in "Recipe: Drink".
-  void refresh_selected_recipe();
-  void write_selected_recipe(uint16_t volume_ml, uint8_t intensity);
-  void reset_selected_recipe();
-  // Write the selected drink with the "Recipe: Volume" / "Recipe: Intensity" values.
-  void write_recipe_from_inputs();
-
-  // --- TFT user profiles (slots 1-4) ---
-  void switch_profile(uint8_t slot) { this->ask_display_(OP_USER_ACTIVE, {slot}); }
-  void create_profile(uint8_t slot, const std::string &name, uint8_t total);
-  void delete_profile(uint8_t slot, uint8_t total);
-  // Only the name can be changed over UART; icon and colour have no field on the wire.
-  void set_user_profile_name(uint8_t slot, const std::string &name);
-  void create_user_profile(const std::string &name);  // in the first free slot
-  void select_user_position(size_t pos);
-  // Replace a profile's favourites with up to FAV_MAX drink ids from the brew table.
-  void write_favorites(uint8_t profile, const std::vector<uint8_t> &drinks);
-
-  // --- BeanAdapt profiles (slots 0-6, 0 = Standard) ---
-  void set_bean_profile(uint8_t slot) { this->ask_display_(OP_BEAN_ACTIVE, {slot}); }
-  void read_beanadapt(uint8_t slot) { this->ask_display_(OP_BEAN_READ, {slot}); }
-  // b4: 0x01 = configured, 0x00 = deleted.
-  void write_beanadapt(uint8_t slot, const std::string &name, uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b4 = 0x01);
-  void delete_beanadapt(uint8_t slot);
-  // Run the BeanAdapt wizard and store the result on the slot.
+  // --- Recipes, user profiles, favourites and BeanAdapt ---
+  // They belonged to the factory firmware of the display. Nothing is sent.
+  void write_recipe(uint8_t drink_id, uint16_t volume_ml, uint8_t intensity) { this->tell_unavailable_(); }
+  void reset_recipe(uint8_t drink_id) { this->tell_unavailable_(); }
+  void read_recipe(uint8_t profile, uint8_t drink_id) { this->tell_unavailable_(); }
+  void refresh_selected_recipe() { this->tell_unavailable_(); }
+  void write_selected_recipe(uint16_t volume_ml, uint8_t intensity) { this->tell_unavailable_(); }
+  void reset_selected_recipe() { this->tell_unavailable_(); }
+  void write_recipe_from_inputs() { this->tell_unavailable_(); }
+  void switch_profile(uint8_t slot) { this->tell_unavailable_(); }
+  void create_profile(uint8_t slot, const std::string &name, uint8_t total) { this->tell_unavailable_(); }
+  void delete_profile(uint8_t slot, uint8_t total) { this->tell_unavailable_(); }
+  void set_user_profile_name(uint8_t slot, const std::string &name) { this->tell_unavailable_(); }
+  void create_user_profile(const std::string &name) { this->tell_unavailable_(); }
+  void select_user_position(size_t pos) { this->tell_unavailable_(); }
+  void write_favorites(uint8_t profile, const std::vector<uint8_t> &drinks) { this->tell_unavailable_(); }
+  void set_bean_profile(uint8_t slot) { this->tell_unavailable_(); }
+  void read_beanadapt(uint8_t slot) { this->tell_unavailable_(); }
+  void write_beanadapt(uint8_t slot, const std::string &name, uint8_t b0, uint8_t b1, uint8_t b2, uint8_t b4 = 0x01) {
+    this->tell_unavailable_();
+  }
+  void delete_beanadapt(uint8_t slot) { this->tell_unavailable_(); }
   void calibrate_beanadapt(uint8_t slot, const std::string &name, const std::string &roast, int grinder,
-                           const std::string &feedback);
-  void set_beanadapt_name(uint8_t slot, const std::string &name);
-  void rename_selected_beanadapt(const std::string &name);
-  void delete_selected_beanadapt();
-  void create_beanadapt(const std::string &name, const std::string &roast, int grinder,
-                        const std::string &feedback);  // in the first free slot (1-6)
-  // Same, taking roast / taste / grind from the BeanAdapt input entities.
-  void create_beanadapt_from_inputs(const std::string &name);
-  void select_bean_position(size_t pos);
+                           const std::string &feedback) {
+    this->tell_unavailable_();
+  }
+  void set_beanadapt_name(uint8_t slot, const std::string &name) { this->tell_unavailable_(); }
+  void rename_selected_beanadapt(const std::string &name) { this->tell_unavailable_(); }
+  void delete_selected_beanadapt() { this->tell_unavailable_(); }
+  void create_beanadapt(const std::string &name, const std::string &roast, int grinder, const std::string &feedback) {
+    this->tell_unavailable_();
+  }
+  void create_beanadapt_from_inputs(const std::string &name) { this->tell_unavailable_(); }
+  void select_bean_position(size_t pos) { this->tell_unavailable_(); }
 
   // --- Firmware of the power board ---
   // Install the firmware of a `file` with this length, which has to stay there. Returns whether it begins.
@@ -252,13 +235,29 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // Version, empty while it is not known.
   const std::string &get_firmware() const { return this->firmware_; }
 
-  // TFT WLAN-disable request (EN-Pin).
+  // --- Firmware of the display board ---
+  // Install the firmware of a `file` with this length, which has to stay there. Returns whether it begins.
+  bool install_display(const uint8_t *file, size_t length);
+  bool is_installing_display() const { return this->display_.is_running(); }
+  // Go on with an installation that a restart of this ESP32 has ended. Returns whether it begins.
+  bool resume_display(const uint8_t *file, size_t length);
+  // Whether an installation waits since before the start of this ESP32, and can begin now.
+  bool is_display_waiting() const;
+  // Whether the display has no firmware and its loader can take one now.
+  bool is_display_empty() const { return this->display_.is_empty() && !this->is_installing(); }
+  // Whether the display has power but does not answer.
+  bool is_display_silent() const {
+    return this->may_ask_display_() && this->display_.program() == DisplayInstaller::Program::UNKNOWN;
+  }
+  const DisplayInstaller &get_display() const { return this->display_; }
+
+  // WLAN-disable request (EN-Pin).
   void set_wlan_disabled(bool disabled);
   bool wlan_disabled() const { return this->wlan_disabled_; }
 
  protected:
   // --- Requests ---
-  enum class Rank : uint8_t { URGENT, OWN, TFT };
+  enum class Rank : uint8_t { URGENT, OWN };
   struct Request {
     Kind kind;
     std::vector<uint8_t> content;
@@ -266,7 +265,6 @@ class ECAM452 : public Component, public uart::UARTDevice {
   };
   // Requests wait for the answer to the one before.
   void ask_(Kind kind, std::vector<uint8_t> content, Rank rank = Rank::OWN);
-  void ask_display_(uint8_t operation, std::vector<uint8_t> data, Rank rank = Rank::TFT);
   static bool is_brew(const Request &request);
   uint8_t send_(Kind kind, const std::vector<uint8_t> &content);  // returns the tag
   void end_request_();
@@ -274,15 +272,16 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void read_values_(uint16_t first, uint8_t count) { this->ask_(Kind::READ, {(uint8_t) first, (uint8_t) (first >> 8), count}); }
   void write_setting_(uint16_t addr, uint32_t value);
   void set_user_conf_bit_(uint32_t bit, bool on);
-  void read_active_user_() {
-    this->ask_display_(OP_READ, {(uint8_t) (ADDR_ACTIVE_USER >> 8), (uint8_t) ADDR_ACTIVE_USER, 0x01});
-  }
-  void read_favorites_(uint8_t profile) { this->ask_display_(OP_FAVORITES, {profile}); }
-  void read_user_profiles_();
-  void read_all_beanadapt_();
-  void read_all_favorites_();
-  void send_brew_recipe_(uint8_t drink_id);
-  void send_keepalive_();
+  void send_drink_(uint8_t drink_id);
+  void tell_unavailable_() { this->tell_request("Not available: the display has its own firmware"); }
+
+  // --- Display board ---
+  bool may_ask_display_() const;
+  // `resumes` is how often it may go on after a restart of this ESP32.
+  bool begin_display_(const uint8_t *file, size_t length, uint8_t resumes);
+  void run_display_();
+  void end_display_();
+  void remember_display_(uint8_t resumes);
 
   // --- Installation ---
   enum class Install : uint8_t {
@@ -299,13 +298,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void on_restart_(const std::vector<uint8_t> &content);
   void watch_link_();
 
-  // --- Polling ---
-  bool idle_for_poll_() const;
   // What the power board has. It tells when something has changed.
   void read_parameters_();
-  // What only the TFT has.
-  void read_display_();
-  void read_profiles_();
 
   // --- RX ---
   void read_uart_();
@@ -315,31 +309,13 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void on_hello_(const std::vector<uint8_t> &content);
   void on_state_(const MachineState &state);
   void on_values_(uint16_t first, const std::vector<uint32_t> &values);
-  void on_display_(uint8_t operation, const uint8_t *data, size_t len);
-  void on_profile_setting_(const uint8_t *data, size_t len);
-  void on_beanadapt_(const uint8_t *data, size_t len);
-  void on_bean_active_(const uint8_t *data, size_t len);
-  void on_recipe_(const uint8_t *data, size_t len);
-  void on_user_profiles_(const uint8_t *data, size_t len);
-  void on_user_active_(const uint8_t *data, size_t len);
-  void on_favorites_(const uint8_t *data, size_t len);
-  void on_recipe_answer_(const uint8_t *data, size_t len);
+  void on_command_(const Request &request, const std::vector<uint8_t> &content);
   void update_pending_brew_();
   void count_beans_(uint32_t ground);
   void time_extraction_(const MachineState &next);
   void publish_beans_();
   float beans_left_() const;
   void send_beans_();
-  void log_unknown_(uint8_t operation, const uint8_t *data, size_t len);
-
-  // --- Dynamic selects ---
-  void apply_user_options_();
-  void apply_bean_options_();
-  void publish_user_active_(uint8_t slot);
-  void publish_bean_active_(uint8_t slot);
-  int selected_recipe_id_() const;
-  int selected_bean_slot_() const;
-  void save_user_names_();
 
   // --- State ---
   GPIOPin *wlan_pin_{nullptr};
@@ -360,6 +336,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   uint8_t restarts_left_{0};
   uint32_t last_install_ms_{0};
   std::string firmware_;
+  uint8_t messages_{0};  // version of the messages of the power board, 0 while it is not known
   bool is_empty_{false};
   bool is_silent_{true};
   uint32_t last_packet_ms_{0};
@@ -369,7 +346,6 @@ class ECAM452 : public Component, public uart::UARTDevice {
   std::deque<Request> requests_;  // the first one may be sent already
   uint8_t request_tag_{0};
   uint8_t request_tries_{0};
-  bool is_refused_busy_{false};  // it was not taken, and is sent again
   uint32_t last_request_ms_{0};
 
   MachineState state_{};
@@ -378,7 +354,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   bool is_stale_{true};  // the parameters have to be read
   uint32_t changed_ms_{0};
 
-  uint8_t active_brew_id_{0};  // brew started from here, the cancel target
+  uint8_t active_brew_id_{0};  // drink started from here
   bool brew_seen_dispensing_{false};
   uint8_t pending_brew_id_{0};  // recipe waiting for the machine to wake up
   uint32_t pending_since_ms_{0};
@@ -396,40 +372,10 @@ class ECAM452 : public Component, public uart::UARTDevice {
   uint32_t user_conf_{0};
   bool user_conf_known_{false};  // the other bits, such as the water filter, must not change
 
-  struct UserSlot {
-    std::string name;  // empty for unused (placeholder) slots
-    std::string favorites;
-  };
-  UserSlot users_[USER_SLOTS];  // index = slot - 1
-  uint8_t user_count_{0};       // configured TFT users, from a4
-  uint8_t active_user_slot_{1};
-  DynamicOptions user_options_;
-  struct StoredUserNames {
-    char names[USER_SLOTS][32];  // 10 UTF-16 units fit in at most 30 UTF-8 bytes + NUL
-  };
-  ESPPreferenceObject user_names_pref_;
-
-  struct BeanSlot {
-    std::string name;
-    uint8_t b0{0}, b1{0}, b2{0};  // grind / temperature / aroma, preserved on rename and delete
-    bool configured{false};       // B4
-    bool active{false};           // B5
-    bool read{false};             // slot has been read at least once
-  };
-  BeanSlot beans_[BEAN_SLOTS];
-  DynamicOptions bean_options_;
-  // Rename / delete waiting for a fresh read of the slot's flags.
-  static constexpr uint8_t NO_SLOT = 0xff;
-  uint8_t pending_bean_slot_{NO_SLOT};
-  // Recipe change waiting for the stored recipe, drink 0 = none.
-  struct {
-    uint8_t drink, operation, intensity;
-    uint16_t volume;
-  } pending_recipe_{};
-  std::string pending_bean_name_;  // empty = keep the current name
-  uint8_t pending_bean_b4_{0x01};
-
-  std::vector<uint8_t> logged_unknown_;  // operations already logged once
+  DisplayInstaller display_;
+  HighFrequencyLoopRequester fast_loop_;
+  ESPPreferenceObject display_pref_;
+  uint8_t display_resumes_{0};  // how often an installation may still go on after a restart
 };
 
 }  // namespace esphome::ecam452

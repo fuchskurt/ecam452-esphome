@@ -25,33 +25,20 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
-#ifdef USE_API
-#include "esphome/components/api/api_server.h"
-#endif
-#ifdef USE_WIFI
-#include "esphome/components/wifi/wifi_component.h"
-#endif
-
 namespace esphome::ecam452 {
 
 static const char *const TAG = "ecam452";
 
-static constexpr uint32_t KEEPALIVE_INTERVAL_MS = 5000;
 static constexpr uint32_t BEANS_INTERVAL_MS = 30000;      // the power board forgets them after 120 s
-static constexpr uint32_t DISPLAY_INTERVAL_MS = 15000;
-static constexpr uint32_t PROFILES_INTERVAL_MS = 15 * 60 * 1000;
 static constexpr uint32_t WAKE_TIMEOUT_MS = 120000;       // standby -> ready, with heating and rinse
 static constexpr uint32_t REQUEST_SHOWN_MS = 60000;
-static constexpr uint32_t TFT_START_MS = 3000;            // until the TFT answers after its supply came on
 static constexpr uint32_t SETTLE_MS = 500;                // changed parameters are read together
 static constexpr uint32_t WLAN_OFF_HOLD_MS = 3000;        // keep a short EN-Pin pulse visible
-// The TFT has 500 ms for its answer, everything else is answered at once.
-static constexpr uint32_t DISPLAY_ANSWER_MS = 1000;
 static constexpr uint32_t ANSWER_MS = 200;
-static constexpr uint32_t RETRY_MS = 100;                 // while the TFT is busy
 static constexpr uint8_t REQUEST_TRIES = 5;
-static constexpr uint8_t SILENT_TRIES = 2;                // of a TFT that does not answer
 static constexpr size_t REQUESTS_MAX = 64;
+// How often an installation on the display goes on after a restart of this ESP32.
+static constexpr uint8_t DISPLAY_RESUMES = 3;
 
 // Requests of the restart, and of the version after a seal without an answer.
 static constexpr uint32_t INSTALL_STEP_MS = 300;
@@ -66,13 +53,6 @@ static constexpr uint32_t LOOK_MS = 7000;                 // longer than the 5 s
 static constexpr uint8_t LOADER_WHOLE = 2;                // state of the loader: it has a whole firmware
 // The request for a restart of the first firmware with a loader, which had the frames of De'Longhi.
 static constexpr uint8_t OLD_RESTART[] = {0x0d, 0x07, 0xf5, 0x0f, 0xb0, 0x07, 0x79, 0x7a};
-
-// Keep-alive values: upper nibble = TFT WiFi icon, lower nibble = cloud icon.
-static constexpr uint8_t KA_FULL_BARS = 0x31;
-static constexpr uint8_t KA_CLOUD_DOWN = 0x32;
-static constexpr uint8_t KA_THREE_BARS = 0x33;
-static constexpr uint8_t KA_ONE_BAR = 0x34;
-static constexpr uint8_t KA_NO_WIFI = 0x35;
 
 // What the sensors show, as external numbers with their count.
 static constexpr struct {
@@ -111,29 +91,25 @@ static void publish(text_sensor::TextSensor *s, const std::string &value) {
 }
 static float percent_of(uint32_t value, float full) { return std::min(100.0f, value * 100.0f / full); }
 
-// Whether Home Assistant is connected; assumed true without the API.
-static bool ha_connected() {
-#ifdef USE_API
-  return api::global_api_server != nullptr && api::global_api_server->is_connected();
-#else
-  return true;
-#endif
+void publish_select_index(select::Select *sel, size_t index) {
+  if (sel == nullptr || index >= sel->size())
+    return;
+  auto current = sel->active_index();
+  if (!sel->has_state() || !current.has_value() || *current != index)
+    sel->publish_state(index);
 }
 
 void ECAM452::setup() {
   if (this->wlan_pin_ != nullptr)
     this->wlan_pin_->setup();
 
-  // Restore the TFT user names so the dropdown is populated before the machine reports them.
-  StoredUserNames stored{};
-  this->user_names_pref_ = global_preferences->make_preference<StoredUserNames>(0xECA45201);
-  if (this->user_names_pref_.load(&stored)) {
-    for (uint8_t i = 0; i < USER_SLOTS; i++)
-      this->users_[i].name = stored.names[i];
-  }
   this->install_pref_ = global_preferences->make_preference<bool>(0xECA45204);
   if (!this->install_pref_.load(&this->is_install_waiting_))
     this->is_install_waiting_ = false;
+  this->display_pref_ = global_preferences->make_preference<uint8_t>(0xECA45206);
+  if (!this->display_pref_.load(&this->display_resumes_))
+    this->display_resumes_ = 0;
+  this->display_.set_tag(static_cast<uint8_t>(random_uint32()));
   this->bean_count_pref_ = global_preferences->make_preference<BeanCount>(0xECA45205);
   if (!this->bean_count_pref_.load(&this->bean_count_)) {
     // Before, the thickness of the pucks was counted, with 0.237 g for each edge.
@@ -144,26 +120,14 @@ void ECAM452::setup() {
     this->bean_count_.known = false;
   }
   this->publish_beans_();
-  this->apply_user_options_();
-  this->apply_bean_options_();
   publish(this->wifi_state_text_sensor_, this->wlan_disabled_ ? "Disabled" : "Enabled");
   publish(this->last_request_text_sensor_, "None");
 
-  this->set_interval("keepalive", KEEPALIVE_INTERVAL_MS, [this] { this->send_keepalive_(); });
   // The hello tells a start of the power board that was too short to be noticed.
   this->set_interval("beans", BEANS_INTERVAL_MS, [this] {
     this->send_beans_();
     if (!this->is_silent_ && !this->is_installing())
       this->say_hello_();
-  });
-  // What is changed on the TFT is only seen by asking it; skip while brewing.
-  this->set_interval("display", DISPLAY_INTERVAL_MS, [this] {
-    if (this->idle_for_poll_())
-      this->read_display_();
-  });
-  this->set_interval("profiles", PROFILES_INTERVAL_MS, [this] {
-    if (this->idle_for_poll_())
-      this->read_profiles_();
   });
 }
 
@@ -185,6 +149,7 @@ void ECAM452::loop() {
     this->read_parameters_();
   }
   this->run_requests_();
+  this->run_display_();
 }
 
 void ECAM452::read_uart_() {
@@ -228,8 +193,7 @@ void ECAM452::set_wlan_disabled(bool disabled) {
 
 // Whether a request starts a drink.
 bool ECAM452::is_brew(const Request &request) {
-  return request.kind == Kind::DISPLAY && request.content.size() >= 3 && request.content[0] == OP_RECIPE &&
-         request.content[2] == RECIPE_START;
+  return request.kind == Kind::COMMAND && request.content.size() >= 2 && request.content[1] == ACTION_START_CHECKED;
 }
 
 uint8_t ECAM452::send_(Kind kind, const std::vector<uint8_t> &content) {
@@ -245,13 +209,10 @@ static bool replaces(Kind kind, const std::vector<uint8_t> &next, const std::vec
     return true;
   if (kind == Kind::WRITE)
     return next[0] == waiting[0] && next[1] == waiting[1];
-  if (kind == Kind::DISPLAY && next[0] == waiting[0])
-    return next[0] == OP_USER_ACTIVE || next[0] == OP_BEAN_ACTIVE || next[0] == OP_KEEPALIVE;
   return false;
 }
 
-// What the user presses goes first, then what the power board knows itself: a TFT that does not answer must not hold
-// that up.
+// What the user presses goes first.
 void ECAM452::ask_(Kind kind, std::vector<uint8_t> content, Rank rank) {
   // Nobody listens.
   if (this->is_installing() || this->is_silent_) {
@@ -279,30 +240,21 @@ void ECAM452::ask_(Kind kind, std::vector<uint8_t> content, Rank rank) {
   this->requests_.insert(this->requests_.begin() + place, {kind, std::move(content), rank});
 }
 
-void ECAM452::ask_display_(uint8_t operation, std::vector<uint8_t> data, Rank rank) {
-  data.insert(data.begin(), operation);
-  this->ask_(Kind::DISPLAY, std::move(data), rank);
-}
-
 void ECAM452::run_requests_() {
   if (this->requests_.empty())
     return;
   const Request &request = this->requests_.front();
-  const uint32_t wait = request.kind == Kind::DISPLAY ? DISPLAY_ANSWER_MS : ANSWER_MS;
-  if (this->request_tries_ > 0 && millis() - this->last_request_ms_ < (this->is_refused_busy_ ? RETRY_MS : wait))
+  if (this->request_tries_ > 0 && millis() - this->last_request_ms_ < ANSWER_MS)
     return;
   // A drink is not asked for twice: only the answer may be lost.
-  const bool is_drink = is_brew(request);
-  if (this->request_tries_ >= REQUEST_TRIES || (this->request_tries_ > 0 && is_drink && !this->is_refused_busy_)) {
-    ESP_LOGW(TAG, "No answer to a request of kind %u, operation %02x", static_cast<unsigned>(request.kind),
-             request.content.empty() ? 0 : request.content[0]);
+  if (this->request_tries_ >= (is_brew(request) ? 1 : REQUEST_TRIES)) {
+    ESP_LOGW(TAG, "No answer to a request of kind %u", static_cast<unsigned>(request.kind));
     if (request.rank == Rank::URGENT)
       this->tell_request("Failed: the machine does not answer");
     this->end_request_();
     return;
   }
   this->request_tries_++;
-  this->is_refused_busy_ = false;
   this->last_request_ms_ = millis();
   this->request_tag_ = this->send_(request.kind, request.content);
 }
@@ -310,7 +262,6 @@ void ECAM452::run_requests_() {
 void ECAM452::end_request_() {
   this->requests_.pop_front();
   this->request_tries_ = 0;
-  this->is_refused_busy_ = false;
 }
 
 void ECAM452::write_setting_(uint16_t addr, uint32_t value) {
@@ -334,43 +285,27 @@ void ECAM452::set_user_conf_bit_(uint32_t bit, bool on) {
 
 void ECAM452::set_pin(uint32_t pin) { this->write_setting_(ADDR_PIN, pin); }
 
-// Shows the ESP's WiFi link on the TFT: grey without WiFi, cloud grey without Home Assistant,
-// otherwise bars by RSSI.
-void ECAM452::send_keepalive_() {
-  bool wifi_up = true;
-  int rssi = -60;
-#ifdef USE_WIFI
-  if (wifi::global_wifi_component != nullptr) {
-    wifi_up = wifi::global_wifi_component->is_connected();
-    rssi = wifi::global_wifi_component->wifi_rssi();
-  }
-#endif
-  uint8_t value;
-  if (!wifi_up) {
-    value = KA_NO_WIFI;
-  } else if (!ha_connected()) {
-    value = KA_CLOUD_DOWN;
-  } else if (rssi >= -60) {
-    value = KA_FULL_BARS;
-  } else if (rssi >= -75) {
-    value = KA_THREE_BARS;
-  } else {
-    value = KA_ONE_BAR;
-  }
-  this->ask_display_(OP_KEEPALIVE, {value});
-}
-
 // ---------------------------------------------------------------------------
 // Brewing
 // ---------------------------------------------------------------------------
 
 void ECAM452::brew(uint8_t drink_id) {
-  if (find_brew(drink_id) == nullptr) {
+  const Drink *drink = find_drink(drink_id);
+  if (drink == nullptr) {
     ESP_LOGW(TAG, "Unknown drink id 0x%02x", drink_id);
     return;
   }
-  const std::string name = find_brew(drink_id)->name;
-  // Refuse up front what the STM32 would reject anyway.
+  const std::string name = drink->name;
+  if (this->is_installing() || this->is_installing_display()) {
+    this->tell_request(name + " refused: an installation runs");
+    return;
+  }
+  if (this->messages_ != PROTOCOL_VERSION) {
+    this->tell_request(name + (this->messages_ == 0 ? " refused: the machine does not answer"
+                                                    : " refused: update the power board first"));
+    return;
+  }
+  // Refuse up front what the power board would refuse anyway.
   const MachineState &m = this->state_;
   if (m.tank_missing || m.container_missing || m.water_empty() || m.grounds_full()) {
     this->tell_request(name + " refused: " +
@@ -380,7 +315,7 @@ void ECAM452::brew(uint8_t drink_id) {
                                               : "grounds container full"));
     return;
   }
-  const uint8_t accessory = required_accessory(drink_id);
+  const uint8_t accessory = drink->accessory();
   if (accessory != ACC_ANY && m.accessory != accessory) {
     this->tell_request(name + " refused: needs " + accessory_name(accessory) + ", attached: " +
                        accessory_name(m.accessory));
@@ -401,7 +336,7 @@ void ECAM452::brew(uint8_t drink_id) {
   this->pending_brew_id_ = 0;
   if (m.is_ready_to_brew()) {
     this->tell_request(name + " sent");
-    this->send_brew_recipe_(drink_id);
+    this->send_drink_(drink_id);
     return;
   }
   // The recipe follows as soon as the machine is ready.
@@ -422,14 +357,21 @@ void ECAM452::cancel() {
       return;
     }
   }
-  // The cancel request is derived from the brew request, so only a brew started here can be cancelled.
-  const BrewCmd *cmd = find_brew(this->active_brew_id_);
-  if (cmd == nullptr) {
-    this->tell_request("Cancel refused: no drink was started from here");
+  const Drink *drink = find_drink(this->active_brew_id_);
+  if (drink == nullptr && !this->state_.is_dispensing()) {
+    this->tell_request("Cancel refused: no drink runs");
     return;
   }
-  // The brew counts until the TFT has accepted this, or until it ends, so that the button works again.
-  this->ask_display_(OP_RECIPE, brew_data(*cmd, this->active_user_slot_, true), Rank::URGENT);
+  this->ask_(Kind::COMMAND, stop_content(drink == nullptr ? 0 : drink->code), Rank::URGENT);
+}
+
+void ECAM452::power_on() {
+  // The display has no firmware to show anything.
+  if (this->is_installing_display()) {
+    this->tell_request("Power refused: the display gets its firmware");
+    return;
+  }
+  this->ask_(Kind::POWER, {1}, Rank::URGENT);
 }
 
 void ECAM452::tell_request(const std::string &text) {
@@ -446,9 +388,9 @@ void ECAM452::power_toggle() {
   }
 }
 
-void ECAM452::send_brew_recipe_(uint8_t drink_id) {
-  if (const BrewCmd *cmd = find_brew(drink_id))
-    this->ask_display_(OP_RECIPE, brew_data(*cmd, this->active_user_slot_), Rank::URGENT);
+void ECAM452::send_drink_(uint8_t drink_id) {
+  if (const Drink *drink = find_drink(drink_id))
+    this->ask_(Kind::COMMAND, start_content(*drink), Rank::URGENT);
 }
 
 // Send the recipe that waits for the machine once it is ready.
@@ -456,11 +398,11 @@ void ECAM452::update_pending_brew_() {
   if (this->pending_brew_id_ == 0)
     return;
   if (this->state_.is_ready_to_brew()) {
-    this->tell_request(std::string(find_brew(this->pending_brew_id_)->name) + " sent");
-    this->send_brew_recipe_(this->pending_brew_id_);
+    this->tell_request(std::string(find_drink(this->pending_brew_id_)->name) + " sent");
+    this->send_drink_(this->pending_brew_id_);
     this->pending_brew_id_ = 0;
   } else if (millis() - this->pending_since_ms_ >= WAKE_TIMEOUT_MS) {
-    this->tell_request(std::string(find_brew(this->pending_brew_id_)->name) + " given up: the machine did not get ready");
+    this->tell_request(std::string(find_drink(this->pending_brew_id_)->name) + " given up: the machine did not get ready");
     this->pending_brew_id_ = 0;
     this->active_brew_id_ = 0;
   }
@@ -470,28 +412,9 @@ void ECAM452::update_pending_brew_() {
 // Polling
 // ---------------------------------------------------------------------------
 
-bool ECAM452::idle_for_poll_() const {
-  if (!this->has_state_ || this->is_silent_ || this->pending_brew_id_ != 0)
-    return false;
-  return this->state_.is_supplied && !this->state_.is_dispensing();
-}
-
 void ECAM452::read_parameters_() {
   for (const auto &block : PARAMETERS)
     this->read_values_(block.first, block.count);
-}
-
-void ECAM452::read_display_() {
-  this->read_active_user_();
-  // A BeanAdapt switch on the TFT is only visible in the active flag of the profile.
-  this->read_all_beanadapt_();
-}
-
-// Rarely changed items.
-void ECAM452::read_profiles_() {
-  this->read_all_favorites_();
-  this->read_user_profiles_();
-  this->refresh_selected_recipe();
 }
 
 // ---------------------------------------------------------------------------
@@ -514,8 +437,9 @@ void ECAM452::on_packet_(const Packet &packet) {
     if (parse_state(content, state))
       this->on_state_(state);
   } else if (packet.kind == KIND_NOTICE) {
-    if (content.size() >= 2 && content[1] == 0xf0)
-      this->on_display_(content[0], content.data() + 2, content.size() - 2);
+    ESP_LOGD(TAG, "The display sent a message of %u bytes", static_cast<unsigned>(content.size()));
+  } else if (packet.kind == (static_cast<uint8_t>(Kind::DISPLAY) | ANSWER)) {
+    this->display_.receive(packet.tag, content.data(), content.size(), millis());
   } else if (packet.kind == (static_cast<uint8_t>(Kind::HELLO) | ANSWER)) {
     this->on_hello_(content);
   } else if (packet.kind == (static_cast<uint8_t>(Kind::RESTART) | ANSWER)) {
@@ -523,15 +447,6 @@ void ECAM452::on_packet_(const Packet &packet) {
   } else if (this->request_tries_ > 0 && !this->requests_.empty() && packet.tag == this->request_tag_ &&
              packet.kind == (static_cast<uint8_t>(this->requests_.front().kind) | ANSWER)) {
     const Request request = this->requests_.front();
-    const auto outcome = static_cast<Outcome>(content.empty() ? 0xff : content[0]);
-    if (request.kind == Kind::DISPLAY && (outcome == Outcome::BUSY || outcome == Outcome::SILENT)) {
-      // run_requests_() sends it again, or gives it up.
-      this->is_refused_busy_ = outcome == Outcome::BUSY;
-      if (outcome == Outcome::SILENT && this->request_tries_ >= SILENT_TRIES)
-        this->request_tries_ = REQUEST_TRIES;
-      this->last_request_ms_ = millis() - (this->is_refused_busy_ ? 0 : DISPLAY_ANSWER_MS);
-      return;
-    }
     this->end_request_();
     this->on_answer_(request, content);
   }
@@ -547,16 +462,9 @@ void ECAM452::on_answer_(const Request &request, const std::vector<uint8_t> &con
         this->on_values_(le16(content.data()), values);
       return;
     }
-    case Kind::DISPLAY:
-      if (content.size() >= 2 && content[0] == static_cast<uint8_t>(Outcome::DONE)) {
-        if (request.content.size() >= 3 && request.content[0] == OP_RECIPE && request.content[2] == RECIPE_CANCEL) {
-          this->active_brew_id_ = 0;
-          this->brew_seen_dispensing_ = false;
-        }
-        this->on_display_(content[1], content.data() + 2, content.size() - 2);
-        return;
-      }
-      break;
+    case Kind::COMMAND:
+      this->on_command_(request, content);
+      return;
     default:
       break;
   }
@@ -569,48 +477,23 @@ void ECAM452::on_answer_(const Request &request, const std::vector<uint8_t> &con
   }
 }
 
-void ECAM452::on_display_(uint8_t operation, const uint8_t *data, size_t len) {
-  switch (operation) {
-    case OP_READ:
-      this->on_profile_setting_(data, len);
-      break;
-    case OP_RECIPE:
-      this->on_recipe_answer_(data, len);
-      break;
-    case OP_BEAN_READ:
-      this->on_beanadapt_(data, len);
-      break;
-    case OP_BEAN_ACTIVE:
-      this->on_bean_active_(data, len);
-      break;
-    case OP_RECIPE_READ:
-      this->on_recipe_(data, len);
-      break;
-    case OP_USER_LIST:
-      this->on_user_profiles_(data, len);
-      break;
-    case OP_USER_ACTIVE:
-      this->on_user_active_(data, len);
-      break;
-    case OP_FAVORITES:
-      this->on_favorites_(data, len);
-      break;
-    default:
-      this->log_unknown_(operation, data, len);
-      break;
+// [outcome] [action] [errors of the recipe]
+void ECAM452::on_command_(const Request &request, const std::vector<uint8_t> &content) {
+  const bool is_start = is_brew(request);
+  const bool is_done = !content.empty() && content[0] == static_cast<uint8_t>(Outcome::DONE);
+  if (!is_done) {
+    this->tell_request(std::string(is_start ? "Drink" : "Cancel") +
+                       " refused: allow remote control in the settings of the machine");
+  } else if (is_start && content.size() >= 3) {
+    const std::string reason = recipe_error_text(content[2]);
+    if (reason.empty())
+      return;
+    this->tell_request("Drink refused: " + reason);
   }
-}
-
-// Log each undecoded operation once, so new ones surface in the log.
-void ECAM452::log_unknown_(uint8_t operation, const uint8_t *data, size_t len) {
-  static constexpr uint8_t IGNORED[] = {0xa8, 0xaa, 0xe8, 0xe9, 0xed, 0x84, 0xbb, 0xa5, 0xad};
-  if (std::find(std::begin(IGNORED), std::end(IGNORED), operation) != std::end(IGNORED))
-    return;
-  if (std::find(this->logged_unknown_.begin(), this->logged_unknown_.end(), operation) != this->logged_unknown_.end())
-    return;
-  this->logged_unknown_.push_back(operation);
-  char hex[format_hex_size(CONTENT_MAX)];
-  ESP_LOGW(TAG, "Unknown operation %02x (%u bytes): %s", operation, (unsigned) len, format_hex_to(hex, data, len));
+  if (is_done || is_start) {
+    this->active_brew_id_ = 0;
+    this->brew_seen_dispensing_ = false;
+  }
 }
 
 void ECAM452::on_state_(const MachineState &p) {
@@ -625,18 +508,9 @@ void ECAM452::on_state_(const MachineState &p) {
     this->changed_ms_ = millis();
   }
   this->time_extraction_(p);
-  // What was changed before is unknown while the TFT sleeps.
-  if (this->has_state_ && p.is_supplied && !this->state_.is_supplied) {
-    this->set_timeout("display", TFT_START_MS, [this] {
-      this->read_display_();
-      this->read_profiles_();
-    });
-  }
   this->state_ = p;
   if (!this->has_state_) {
     this->has_state_ = true;
-    this->read_display_();
-    this->read_profiles_();
     this->send_beans_();
   }
 
@@ -777,17 +651,6 @@ void ECAM452::send_beans_() {
   this->ask_(Kind::BEANS, {low});
 }
 
-// 83: [01] [code]. Code 0 = accepted, 5 = too little water for the drink.
-void ECAM452::on_recipe_answer_(const uint8_t *data, size_t len) {
-  if (len < 2 || data[0] != 0x01 || data[1] == 0x00)
-    return;
-  char code[4];
-  snprintf(code, sizeof(code), "%u", data[1]);
-  this->tell_request(std::string("Drink refused: ") +
-                     (data[1] == 0x05 ? "too little water" : std::string("the display answers ") + code));
-  this->active_brew_id_ = 0;
-}
-
 void ECAM452::on_values_(uint16_t first, const std::vector<uint32_t> &values) {
   auto word = [&](size_t i) -> uint32_t { return i < values.size() ? values[i] : 0; };
   switch (first) {
@@ -908,6 +771,10 @@ void ECAM452::on_values_(uint16_t first, const std::vector<uint32_t> &values) {
 bool ECAM452::install(const uint8_t *file, size_t length) {
   if (this->is_installing() || length <= FILE_HEAD)
     return false;
+  if (this->is_installing_display()) {
+    this->tell_request("Update refused: the display gets its firmware");
+    return false;
+  }
   if (!this->is_silent_ && !this->state_.is_standby()) {
     this->tell_request("Update refused: turn the machine off first");
     return false;
@@ -920,6 +787,7 @@ bool ECAM452::install(const uint8_t *file, size_t length) {
   this->pending_brew_id_ = 0;
   this->parser_.reset();
   this->firmware_.clear();
+  this->messages_ = 0;
   // Each installation without a firmware needs a new answer of the loader.
   this->is_empty_ = false;
   // A power board without a firmware is in its loader already.
@@ -1049,6 +917,7 @@ void ECAM452::on_hello_(const std::vector<uint8_t> &content) {
     ESP_LOGE(TAG, "The power board has version %u of the messages instead of %u: update it", content[0],
              PROTOCOL_VERSION);
   this->firmware_ = version;
+  this->messages_ = content[0];
   publish(this->reset_cause_text_sensor_, reset_text(content[4]));
 }
 
@@ -1072,6 +941,7 @@ void ECAM452::watch_link_() {
     this->requests_.clear();
     this->request_tries_ = 0;
     this->firmware_.clear();
+    this->messages_ = 0;
     this->last_look_ms_ = now;
   }
   if (this->firmware_.empty() && now - this->last_hello_ms_ >= HELLO_MS) {
@@ -1082,6 +952,110 @@ void ECAM452::watch_link_() {
     return;
   this->last_look_ms_ = now;
   this->write_array(Installer::frame('H', 0, {}));
+}
+
+// ---------------------------------------------------------------------------
+// Firmware of the display board
+// ---------------------------------------------------------------------------
+
+bool ECAM452::may_ask_display_() const {
+  return !this->is_installing() && !this->is_silent_ && this->has_state_ && this->state_.is_supplied &&
+         this->messages_ == PROTOCOL_VERSION;
+}
+
+bool ECAM452::begin_display_(const uint8_t *file, size_t length, uint8_t resumes) {
+  if (this->is_installing_display() || length <= DISPLAY_FILE_HEAD)
+    return false;
+  const char *reason = nullptr;
+  if (this->is_installing() || this->is_install_waiting()) {
+    reason = "the power board gets its firmware";
+  } else if (this->is_silent_ || !this->has_state_ || this->messages_ == 0) {
+    reason = "the machine does not answer";
+  } else if (this->messages_ != PROTOCOL_VERSION) {
+    reason = "update the power board first";
+  } else if (!this->state_.is_supplied) {
+    reason = "the display has no power. Turn the machine on and off again";
+  } else if (!this->state_.is_standby() && !this->display_.is_empty()) {
+    reason = "turn the machine off first";
+  }
+  if (reason != nullptr) {
+    this->tell_request(std::string("Display update refused: ") + reason);
+    return false;
+  }
+  ESP_LOGI(TAG, "Installing a firmware on the display board");
+  this->pending_brew_id_ = 0;
+  this->remember_display_(resumes);
+  this->display_.begin(file, length, millis());
+  this->fast_loop_.start();
+  return true;
+}
+
+bool ECAM452::is_display_waiting() const {
+  return this->display_resumes_ > 0 && !this->is_installing_display() && !this->is_install_waiting() &&
+         this->may_ask_display_() && (this->state_.is_standby() || this->display_.is_empty());
+}
+
+bool ECAM452::install_display(const uint8_t *file, size_t length) {
+  return this->begin_display_(file, length, DISPLAY_RESUMES);
+}
+
+bool ECAM452::resume_display(const uint8_t *file, size_t length) {
+  return this->is_display_waiting() && this->begin_display_(file, length, this->display_resumes_ - 1);
+}
+
+void ECAM452::remember_display_(uint8_t resumes) {
+  if (this->display_resumes_ == resumes)
+    return;
+  this->display_resumes_ = resumes;
+  this->display_pref_.save(&this->display_resumes_);
+  global_preferences->sync();
+}
+
+// The answer of this loop was handled already, so its next block follows at once.
+void ECAM452::run_display_() {
+  const uint32_t now = millis();
+  const std::vector<uint8_t> content =
+      this->display_.poll(now, {this->may_ask_display_(), this->has_state_ && this->state_.is_standby()});
+  if (!content.empty()) {
+    const std::vector<uint8_t> bytes =
+        encode_packet({static_cast<uint8_t>(Kind::DISPLAY), this->display_.tag(), content});
+    this->write_array(bytes.data(), bytes.size());
+  }
+  if (this->display_.state() >= DisplayInstaller::State::DONE)
+    this->end_display_();
+}
+
+void ECAM452::end_display_() {
+  const char *error = nullptr;
+  switch (this->display_.state()) {
+    case DisplayInstaller::State::DONE:
+      break;
+    case DisplayInstaller::State::ABSENT:
+      error = "the display does not answer";
+      break;
+    case DisplayInstaller::State::FORBIDDEN:
+      error = "the machine is not in standby";
+      break;
+    case DisplayInstaller::State::STUCK:
+      error = "the display does not restart";
+      break;
+    case DisplayInstaller::State::FAILED:
+      error = "the loader of the display does not take the firmware";
+      break;
+    case DisplayInstaller::State::REJECTED:
+      error = "the new firmware of the display does not start";
+      break;
+    case DisplayInstaller::State::FOREIGN:
+      error = "this component does not know the loader of the display";
+      break;
+    default:
+      error = "the display does not answer after its start";
+      break;
+  }
+  this->remember_display_(0);
+  this->fast_loop_.stop();
+  this->display_.end(millis());
+  this->tell_request(error == nullptr ? "Display update done" : std::string("Display update failed: ") + error);
 }
 
 }  // namespace esphome::ecam452

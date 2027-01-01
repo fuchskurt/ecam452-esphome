@@ -9,8 +9,8 @@ ECAM452Select = ecam452_ns.class_("ECAM452Select", select.Select, cg.Component)
 SelectType = ecam452_ns.enum("SelectType", is_class=True)
 
 # Config key -> (C++ type, options, initial option, icon). The key also names the
-# hub setter (set_<key>_select). The profile and beanadapt options are placeholders,
-# replaced at runtime with the names read from the machine.
+# hub setter (set_<key>_select). The display has its own firmware, which knows no profiles,
+# recipes and BeanAdapt of the selects behind water_hardness.
 TYPES = {
     "temperature": (
         SelectType.TEMPERATURE,
@@ -50,7 +50,6 @@ TYPES = {
         None,
         "mdi:coffee-maker",
     ),
-    # Order must match RECIPE_IDS in ecam452_profiles.cpp.
     "recipe_drink": (
         SelectType.RECIPE_DRINK,
         [
@@ -73,7 +72,6 @@ TYPES = {
         "Medium",
         "mdi:coffee",
     ),
-    # BeanAdapt wizard inputs, read by beanadapt_create.
     "bean_roast": (
         SelectType.BEAN_ROAST,
         ["Light", "Medium", "Dark"],
