@@ -21,7 +21,7 @@ uart:
   id: stm32_uart
   tx_pin: ${uart_tx_pin}
   rx_pin: ${uart_rx_pin}
-  baud_rate: 500000
+  baud_rate: 2000000
   rx_buffer_size: 2048
 
 ecam452:
@@ -61,6 +61,8 @@ binary_sensor:
       name: "Machine Fault"
     waiting:
       name: "Waiting For You"
+    remote_control:
+      name: "Remote Control Allowed"
     heater:
       name: "Heater"
     pump:
@@ -164,8 +166,6 @@ sensor:
       name: "Water For Coffee With Milk"
     steam_water:
       name: "Water For Milk Steam"
-    bean_dial:
-      name: "BeanAdapt: Recommended Grind"
     boiler_temperature:
       name: "Boiler Temperature"
     boiler_target:
@@ -194,6 +194,16 @@ sensor:
       name: "Last Dose"
     last_extraction_time:
       name: "Last Extraction Time"
+    drink_coffee:
+      name: "Drink: Coffee"
+    drink_milk:
+      name: "Drink: Milk"
+    drink_water:
+      name: "Drink: Water"
+    damaged_display:
+      name: "Link Errors Display"
+    damaged_module:
+      name: "Link Errors WiFi Module"
     until_off:
       name: "Time Until Off"
 
@@ -213,6 +223,8 @@ text_sensor:
       name: "Machine Warnings"
     last_request:
       name: "Last Request"
+    running_drink:
+      name: "Running Drink"
     brew_phase:
       name: "Brew Phase"
     waiting_for:
@@ -242,12 +254,16 @@ select:
       name: "BeanAdapt: Active Profile"
     recipe_drink:
       name: "Recipe: Drink"
+    recipe_size:
+      name: "Recipe: Size"
     recipe_intensity:
       name: "Recipe: Intensity"
-    bean_roast:
-      name: "BeanAdapt: Roast"
-    bean_taste:
-      name: "BeanAdapt: Taste"
+    recipe_tea:
+      name: "Recipe: Tea Temperature"
+    bean_temperature:
+      name: "BeanAdapt: Coffee Temperature"
+    bean_strength:
+      name: "BeanAdapt: Strength"
 
 switch:
   - platform: ecam452
@@ -257,26 +273,34 @@ switch:
       name: "Machine: Energy Saving"
     beep:
       name: "Machine: Beep"
+    favorite:
+      name: "Recipe: Favorite"
 
 number:
   - platform: ecam452
     recipe_volume:
       name: "Recipe: Volume"
       mode: box
+    recipe_milk:
+      name: "Recipe: Milk"
+      mode: box
+    recipe_water:
+      name: "Recipe: Water"
+      mode: box
     bean_grind:
       name: "BeanAdapt: Grind Setting"
       mode: box
+    brightness:
+      name: "Machine: Display Brightness"
 
 text:
   - platform: ecam452
-    machine_pin:
-      name: "Machine: PIN"
-    beanadapt_rename:
+    profile_name:
+      name: "User Profile: Name"
+    beanadapt_name:
       name: "BeanAdapt: Rename Selected"
     beanadapt_create:
       name: "BeanAdapt: Create New"
-    user_create:
-      name: "User Profile: Create New"
 
 button:
   - platform: ecam452
@@ -289,9 +313,55 @@ button:
     name: "Cancel Brew"
     icon: mdi:cancel
   - platform: ecam452
+    action: confirm
+    name: "Confirm"
+    icon: mdi:check
+  - platform: ecam452
+    action: more
+    name: "More"
+    icon: mdi:plus
+  - platform: ecam452
     action: beans_refilled
     name: "Beans Refilled"
     icon: mdi:seed-plus
+
+  # Programs
+
+  - platform: ecam452
+    action: rinse
+    name: "Care: Rinse"
+    icon: mdi:water-sync
+  - platform: ecam452
+    action: clean_milk
+    name: "Care: Clean Milk Carafe"
+    icon: mdi:spray-bottle
+  - platform: ecam452
+    action: descale
+    name: "Care: Descale"
+    icon: mdi:water-boiler-alert
+  - platform: ecam452
+    action: change_filter
+    name: "Care: New Filter"
+    icon: mdi:filter-plus
+  - platform: ecam452
+    action: remove_filter
+    name: "Care: Filter Taken Out"
+    icon: mdi:filter-remove
+  - platform: ecam452
+    action: empty
+    name: "Care: Empty Water Circuit"
+    icon: mdi:water-off
+  - platform: ecam452
+    action: remove_brew_unit
+    name: "Care: Remove Brew Unit"
+    icon: mdi:tools
+
+  # Recipes and beans
+
+  - platform: ecam452
+    action: recipe_brew
+    name: "Recipe: Brew"
+    icon: mdi:coffee-maker
 
   - platform: ecam452
     action: recipe_write
@@ -378,11 +448,6 @@ button:
   - platform: ecam452
     drink: espresso
     name: "Coffee: Espresso"
-    icon: mdi:coffee-outline
-
-  - platform: ecam452
-    drink: espresso_bs
-    name: "Coffee: Espresso Bello Scuro"
     icon: mdi:coffee-outline
 
   - platform: ecam452

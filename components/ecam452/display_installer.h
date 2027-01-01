@@ -66,12 +66,13 @@ struct DisplayAnswer {
   bool can_start() const { return this->place == Place::WHOLE; }
 };
 
-// Talks to the display board, one request after the other. It watches the display, and installs a firmware.
+// Talks to the display board, one request after the other. It asks for the program when it may be another one, and
+// installs a firmware.
 class DisplayInstaller {
  public:
   using Result = DisplayAnswer::Result;
   enum class State : uint8_t {
-    WATCHING,
+    WATCHING,    // it asks for the program after a look()
     ASKING,      // which program runs, and the loader has to stay
     RESTARTING,  // the firmware has to start the loader
     ERASING,
@@ -111,9 +112,19 @@ class DisplayInstaller {
   }
   // Back to watching, after the end of an installation was seen.
   void end(uint32_t now) {
+    this->enter_(State::WATCHING, now);
+    this->look(now);
+  }
+  // Ask the display after `wait` ms which program runs, because another one may run now.
+  void look(uint32_t now, uint32_t wait = 0) {
+    if (this->state_ != State::WATCHING)
+      return;
     this->program_ = Program::UNKNOWN;
     this->misses_ = 0;
-    this->enter_(State::WATCHING, now);
+    this->is_open_ = false;
+    this->is_releasing_ = false;
+    this->is_looking_ = true;
+    this->pause_(now, wait);
   }
 
   State state() const { return this->state_; }
@@ -155,12 +166,10 @@ class DisplayInstaller {
       return {};
     if (this->state_ == State::WATCHING && !permit.may_ask) {
       this->program_ = Program::UNKNOWN;
-      this->misses_ = 0;
-      this->is_open_ = false;
-      // Time for the start of the display.
-      this->pause_(now, WARM_UP_MS);
       return {};
     }
+    if (this->state_ == State::WATCHING && !this->is_looking_)
+      return {};
     if (this->is_running() && now - this->since_ >= patience_(this->state_))
       this->give_up_(now);
     if (this->is_running() && now - this->heard_ >= SILENCE_MS &&
@@ -195,7 +204,7 @@ class DisplayInstaller {
       if (tag != this->tag_ || !this->is_open_)
         return;
       this->is_open_ = false;
-      if (data[0] == SILENT) {
+      if (data[0] == SILENT || (data[0] != BUSY && this->state_ == State::WATCHING)) {
         this->pause_(now, 0);
         this->miss_(now);
       } else {
@@ -215,7 +224,7 @@ class DisplayInstaller {
       if (this->is_running()) {
         this->state_ = State::FOREIGN;
       } else {
-        this->pause_(now, WATCH_MS);
+        this->is_looking_ = false;
       }
       return;
     }
@@ -260,11 +269,7 @@ class DisplayInstaller {
   static constexpr uint32_t CHECK_MS = 1000;
   // So long the new firmware has to run.
   static constexpr uint32_t PROOF_MS = 10000;
-  static constexpr uint32_t WARM_UP_MS = 2000;
-  static constexpr uint32_t WATCH_MS = 30000;
-  static constexpr uint32_t LOOK_MS = 4000;
-  // Without a request for 10 s the loader looks again for a firmware.
-  static constexpr uint32_t EMPTY_MS = 12000;
+  static constexpr uint32_t LOOK_MS = 1000;
 
   static constexpr uint32_t patience_(State state) {
     switch (state) {
@@ -377,16 +382,20 @@ class DisplayInstaller {
 
   void watch_(const DisplayAnswer &answer, uint32_t now) {
     this->tries_ = 0;
-    if (!answer.is_firmware && answer.command == HOLD && answer.result != Result::DONE) {
-      this->pause_(now, answer.result == Result::BUSY ? WORK_MS : LOOK_MS);
-      return;
+    if (!answer.is_firmware && answer.command == HOLD) {
+      if (answer.result == Result::BUSY) {
+        this->pause_(now, WORK_MS);
+        return;
+      }
+      if (answer.result == Result::DONE && answer.can_start()) {
+        // The question keeps the loader for 10 s, and one with a firmware has to go on.
+        this->is_releasing_ = true;
+        this->pause_(now, 0);
+        return;
+      }
     }
-    // A question keeps the loader for 10 s. One with a firmware has to go on.
-    this->is_releasing_ = !answer.is_firmware && answer.can_start() && !this->is_releasing_;
-    this->pause_(now, this->is_releasing_   ? 0
-                      : answer.is_firmware  ? WATCH_MS
-                      : answer.can_start()  ? LOOK_MS
-                                            : EMPTY_MS);
+    this->is_releasing_ = false;
+    this->is_looking_ = false;
   }
 
   void check_(const DisplayAnswer &answer, uint32_t now) {
@@ -420,10 +429,11 @@ class DisplayInstaller {
     } else if (this->state_ == State::WATCHING) {
       this->is_releasing_ = false;
       this->pause_(now, LOOK_MS);
-      if (this->misses_ < MISSES)
-        this->misses_++;
-      if (this->misses_ >= MISSES)
+      this->misses_++;
+      if (this->misses_ >= MISSES) {
         this->program_ = Program::UNKNOWN;
+        this->is_looking_ = false;
+      }
     }
   }
 
@@ -493,7 +503,7 @@ class DisplayInstaller {
     return back < this->tries_;
   }
 
-  static constexpr uint8_t MISSES = 2;
+  static constexpr uint8_t MISSES = 3;
 
   const uint8_t *file_{nullptr};
   size_t length_{0};  // of the firmware
@@ -515,6 +525,7 @@ class DisplayInstaller {
   uint8_t starts_{0};
   bool is_open_{false};  // the last request waits for its answer
   bool is_releasing_{false};
+  bool is_looking_{true};
   bool has_restarted_{false};
   bool is_seen_{false};  // the new firmware has answered
 };

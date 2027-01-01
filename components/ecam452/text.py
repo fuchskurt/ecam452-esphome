@@ -8,13 +8,14 @@ from . import CONF_ECAM452_ID, ECAM452_BASE_SCHEMA, ecam452_ns
 ECAM452Text = ecam452_ns.class_("ECAM452Text", text.Text, cg.Component)
 TextType = ecam452_ns.enum("TextType", is_class=True)
 
-# Config key -> (C++ type, max length, icon). The value is applied on Enter.
+# Config key -> (C++ type, whether the hub shows a name in it, icon). The value is applied on Enter.
 TYPES = {
-    "machine_pin": (TextType.PIN, 4, "mdi:lock"),
-    "beanadapt_rename": (TextType.BEANADAPT_RENAME, 10, "mdi:rename-box"),
-    "beanadapt_create": (TextType.BEANADAPT_CREATE, 10, "mdi:plus-box"),
-    "user_create": (TextType.USER_CREATE, 10, "mdi:account-plus"),
+    "profile_name": (TextType.PROFILE_NAME, True, "mdi:account-edit"),
+    "beanadapt_name": (TextType.BEANADAPT_RENAME, True, "mdi:rename-box"),
+    "beanadapt_create": (TextType.BEANADAPT_CREATE, False, "mdi:plus-box"),
 }
+# A name has at most 16 bytes, so one with umlauts is shorter.
+NAME_LENGTH = 16
 
 CONFIG_SCHEMA = ECAM452_BASE_SCHEMA.extend(
     {
@@ -30,9 +31,12 @@ CONFIG_SCHEMA = ECAM452_BASE_SCHEMA.extend(
 
 
 async def to_code(config):
-    for key, (type_, max_len, _) in TYPES.items():
+    hub = await cg.get_variable(config[CONF_ECAM452_ID])
+    for key, (type_, is_shown, _) in TYPES.items():
         if conf := config.get(key):
-            var = await text.new_text(conf, max_length=max_len)
+            var = await text.new_text(conf, max_length=NAME_LENGTH)
             await cg.register_component(var, conf)
             await cg.register_parented(var, config[CONF_ECAM452_ID])
             cg.add(var.set_type(type_))
+            if is_shown:
+                cg.add(getattr(hub, f"set_{key}_text")(var))

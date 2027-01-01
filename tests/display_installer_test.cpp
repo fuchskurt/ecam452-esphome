@@ -268,6 +268,12 @@ class Bench {
       this->pass_();
     }
     this->loops++;
+    // The state of the power board tells what answers at the display.
+    const int answering = !this->display.hears() ? 0 : this->display.mode == Display::Mode::LOADER ? 1 : 2;
+    if (this->is_connected && answering != this->answering_) {
+      this->answering_ = answering;
+      this->installer.look(this->now, answering == 1 ? 1000 : 0);
+    }
     // First all answers, then the next request.
     while (!this->answers_.empty() && static_cast<int32_t>(this->now - this->answers_.front().at) >= 0) {
       const Answer answer = this->answers_.front();
@@ -361,6 +367,7 @@ class Bench {
   }
 
   std::deque<Answer> answers_;
+  int answering_{0};
   bool is_waiting_{false};
   Bytes request_;
   uint8_t tag_{0};
@@ -721,14 +728,14 @@ static void test_watch() {
     CHECK(bench.installer.version() == "1.0.0" && !bench.installer.is_empty());
     const int before = bench.requests;
     bench.run(60000);
-    CHECK(bench.requests - before <= 3 && bench.display.restarts == 1);
+    CHECK(bench.requests == before && bench.display.restarts == 1);
 
-    // Its question in the first 500 ms after a start must not keep the loader.
-    for (uint32_t wait = 29000; wait < 31000; wait += 50) {
+    // Each start is seen, and no question keeps the loader.
+    for (uint32_t wait = 0; wait < 2000; wait += 50) {
       bench.run(wait);
       bench.display.reset(bench.now);
-      bench.run(2000);
-      CHECK(runs(bench, OLD));
+      bench.run(1100);
+      CHECK(runs(bench, OLD) && bench.installer.version() == "1.0.0");
     }
   }
   {
@@ -736,6 +743,9 @@ static void test_watch() {
     bench.display.reset(bench.now);
     bench.run(10000);
     CHECK(bench.installer.is_empty() && bench.installer.version().empty());
+    const int before = bench.requests;
+    bench.run(60000);
+    CHECK(bench.requests == before && bench.installer.is_empty());
     bench.display.mode = Display::Mode::OFF;
     bench.run(20000);
     CHECK(!bench.installer.is_empty() && bench.installer.program() == DisplayInstaller::Program::UNKNOWN);

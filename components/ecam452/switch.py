@@ -9,10 +9,12 @@ ECAM452Switch = ecam452_ns.class_("ECAM452Switch", switch.Switch)
 SwitchType = ecam452_ns.enum("SwitchType", is_class=True)
 
 # Config key -> (C++ type, icon, category). The key also names the hub setter
-# (set_<key>_switch). Not restored: the state is read from the machine.
+# (set_<key>_switch). Not restored: the machine tells the state.
 TYPES = {
     "energy_saving": (SwitchType.ENERGY_SAVING, "mdi:leaf", ENTITY_CATEGORY_CONFIG),
     "beep": (SwitchType.BEEP, "mdi:volume-high", ENTITY_CATEGORY_CONFIG),
+    # Of the drink that the recipe entities show, in the active profile.
+    "favorite": (SwitchType.FAVORITE, "mdi:star", ENTITY_CATEGORY_CONFIG),
     "power": (SwitchType.POWER, "mdi:power", ENTITY_CATEGORY_NONE),
 }
 
