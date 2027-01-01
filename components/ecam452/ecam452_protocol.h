@@ -19,6 +19,8 @@
 
 #pragma once
 
+#include "drinks.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -34,30 +36,17 @@ enum class Kind : uint8_t {
   READ = 0x04,
   WRITE = 0x05,
   BEANS = 0x06,
-  DISPLAY = 0x07,  // for the TFT
+  DISPLAY = 0x07,  // for the display board
+  COMMAND = 0x08,
 };
 static constexpr uint8_t ANSWER = 0x80;
 // Messages that the power board sends by itself.
 static constexpr uint8_t KIND_STATE = 0x40;
 static constexpr uint8_t KIND_NOTICE = 0x41;
 // Version of these messages.
-static constexpr uint8_t PROTOCOL_VERSION = 1;
+static constexpr uint8_t PROTOCOL_VERSION = 2;
 
 enum class Outcome : uint8_t { DONE = 0, REFUSED = 1, BUSY = 2, SILENT = 3 };
-
-// Operations of the TFT, behind Kind::DISPLAY.
-static constexpr uint8_t OP_RECIPE = 0x83;  // brew / cancel / write recipe
-static constexpr uint8_t OP_READ = 0x95;
-static constexpr uint8_t OP_USER_LIST = 0xa4;
-static constexpr uint8_t OP_USER_WRITE = 0xa5;
-static constexpr uint8_t OP_RECIPE_READ = 0xa6;
-static constexpr uint8_t OP_USER_ACTIVE = 0xa9;
-static constexpr uint8_t OP_FAVORITES = 0xac;
-static constexpr uint8_t OP_FAVORITES_WRITE = 0xad;
-static constexpr uint8_t OP_BEAN_ACTIVE = 0xb9;
-static constexpr uint8_t OP_BEAN_READ = 0xba;
-static constexpr uint8_t OP_BEAN_WRITE = 0xbb;
-static constexpr uint8_t OP_KEEPALIVE = 0xed;
 
 // External numbers of the settings.
 static constexpr uint16_t ADDR_WATER_HARDNESS = 0x0032;
@@ -65,7 +54,6 @@ static constexpr uint16_t ADDR_TEMPERATURE = 0x003d;
 static constexpr uint16_t ADDR_AUTO_OFF = 0x003e;
 static constexpr uint16_t ADDR_USER_CONF = 0x003f;
 static constexpr uint16_t ADDR_PIN = 0x00d2;
-static constexpr uint16_t ADDR_ACTIVE_USER = 0x03ee;  // 0-based, read from the TFT
 
 // user_conf bits.
 static constexpr uint32_t USER_CONF_BEEP = 0x04;
@@ -102,57 +90,19 @@ static constexpr float ML_PER_STEAM_PULSE = 1.0f / 9.0f;
 static constexpr float ML_PER_PULSE_TOTAL = 0.4f;
 // Counter at which the grounds container is full (0x0065).
 static constexpr float GROUNDS_FULL = 562.0f;
-// The machine sets the counter to this value to call the container full.
-static constexpr uint32_t GROUNDS_FORCED = 563;
-// Most that one puck adds to the counter.
-static constexpr uint32_t PUCK_MAX = 90;
 // The machine calculates with this mass of ground coffee per edge of thickness.
 static constexpr float GRAMS_PER_EDGE = 0.237f;
 // The beans are low from here on.
 static constexpr float BEANS_LOW_GRAMS = 50.0f;
-// Thickness from which a puck has got coffee.
-static constexpr uint32_t PUCK_MIN = 10;
-
-// Accessory on the dispensing port.
-static constexpr uint8_t ACC_ANY = 0x00;
-static constexpr uint8_t ACC_WATER_SPOUT = 0x01;
-static constexpr uint8_t ACC_HOT_MILK = 0x02;
-static constexpr uint8_t ACC_HOT_MILK_CLEANING = 0x04;
-static constexpr uint8_t ACC_COLD_MILK = 0x06;
-static constexpr uint8_t ACC_COLD_MILK_CLEANING = 0x07;
-
-// Machine capacities.
-static constexpr uint8_t BEAN_SLOTS = 7;  // BeanAdapt profiles 0 (Standard) .. 6
-static constexpr uint8_t USER_SLOTS = 4;  // TFT user profiles 1 .. 4
-static constexpr size_t FAV_MAX = 11;     // favourite drinks per profile
-
-inline uint16_t be16(const uint8_t *p) { return (uint16_t) ((p[0] << 8) | p[1]); }
-inline uint32_t be32(const uint8_t *p) {
-  return ((uint32_t) p[0] << 24) | ((uint32_t) p[1] << 16) | ((uint32_t) p[2] << 8) | p[3];
-}
+// Sub-state in which the main water of a coffee flows.
+static constexpr uint8_t PHASE_EXTRACTION = 11;
+// Coffee in 0.1 g from which a puck shows that there are beans.
+static constexpr uint32_t GROUND_MIN = 24;
+// The ready machine keeps its heat with less than this power in percent.
+static constexpr uint8_t HEATER_LEAST = 3;
 
 inline uint16_t le16(const uint8_t *p) { return (uint16_t) (p[0] | (p[1] << 8)); }
 inline uint32_t le32(const uint8_t *p) { return le16(p) | ((uint32_t) le16(p + 2) << 16); }
-
-// Data of the brew requests for the TFT, one per drink. Keep in sync with DRINKS in button.py.
-struct BrewCmd {
-  const char *name;
-  uint8_t id;
-  const char *hex;
-};
-const BrewCmd *find_brew(uint8_t id);
-// Second byte of a recipe that is a drink.
-static constexpr uint8_t RECIPE_CANCEL = 2;
-static constexpr uint8_t RECIPE_START = 3;
-// Last byte of a recipe: the user profile and what to do with the recipe.
-static constexpr uint8_t RECIPE_RESET = 0;
-static constexpr uint8_t RECIPE_SAVE = 1;
-static constexpr uint8_t RECIPE_PREPARE = 2;
-inline uint8_t recipe_tail(uint8_t user_slot, uint8_t operation) { return (uint8_t) (user_slot << 2 | operation); }
-// The brew request for a user profile, or with cancel=true the matching cancel request.
-std::vector<uint8_t> brew_data(const BrewCmd &cmd, uint8_t user_slot, bool cancel = false);
-// Accessory a drink needs on the port, ACC_ANY if it works with any.
-uint8_t required_accessory(uint8_t id);
 
 // Machine state.
 static constexpr uint8_t STATE_STANDBY = 0x00;
@@ -219,6 +169,7 @@ struct MachineState {
   uint16_t volume{0};            // ml of the current or last pump job
   uint16_t water_left{0};        // ml above the low mark of the tank
   uint16_t until_off{0};         // s, 0 in standby
+  uint8_t question{0};           // what the program waits for, 0 = nothing
 
   bool has(uint32_t alarm) const { return (this->alarms & alarm) != 0; }
   bool water_empty() const { return this->has(ALARM_WATER_EMPTY); }
@@ -226,6 +177,7 @@ struct MachineState {
   bool milk_clean_required() const { return this->has(ALARM_MILK_CLEAN); }
   // Every kind of standby: just turned off, dozing, or with the tank taken out.
   bool is_standby() const { return this->op_type == STATE_STANDBY; }
+  bool is_on() const { return !this->is_standby() && this->op_type != STATE_TURNING_OFF; }
   // Heated and at the drink menu.
   bool is_idle() const { return this->op_type == STATE_COFFEE && this->sub_state == 0 && this->progress == 0; }
   bool is_ready_to_brew() const { return this->is_idle() && !this->tank_missing && !this->water_empty(); }
@@ -240,27 +192,14 @@ struct MachineState {
 // False for a content that is too short.
 bool parse_state(const std::vector<uint8_t> &content, MachineState &out);
 const char *state_name(const MachineState &p);
+// The part of a drink that is made, "None" without a drink.
+const char *phase_name(const MachineState &p);
+// What the user has to do, "Nothing" while no program waits.
+const char *question_text(uint8_t question);
 const char *accessory_name(uint8_t accessory);
 std::string fault_text(uint8_t code);
 std::string reset_text(uint8_t cause);
-
-// Profile names are stored as zero-padded UTF-16BE (BMP only).
-std::string utf16be_decode(const uint8_t *p, size_t bytes);
-void utf16be_encode(std::vector<uint8_t> &out, const std::string &s, size_t bytes);
-
-// BeanAdapt wizard: roast/grinder/taste feedback -> B0 (grind in half steps), B1 (temperature), B2 (aroma) and the
-// recommended grinder dial.
-struct BeanAdaptResult {
-  uint8_t b0, b1, b2;
-  int dial;
-};
-BeanAdaptResult beanadapt_calc(const std::string &roast, int grinder, const std::string &feedback);
-
-// Value length of a tag in a stored recipe, -1 for an unknown tag.
-int recipe_tag_len(uint8_t tag);
-static constexpr uint8_t RECIPE_TAG_VOLUME = 0x01;     // 2 bytes, coffee in ml
-static constexpr uint8_t RECIPE_TAG_INTENSITY = 0x02;  // 1 byte, 1-5
-static constexpr uint8_t RECIPE_TAG_WATER = 0x0f;      // 2 bytes, ml
-static constexpr uint8_t RECIPE_TAG_RINSE = 0x27;
+// Why a drink does not start, from the errors in the answer to its command, empty if it does.
+std::string recipe_error_text(uint8_t errors);
 
 }  // namespace esphome::ecam452

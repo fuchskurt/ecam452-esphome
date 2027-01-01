@@ -63,6 +63,8 @@ TYPES = {
     # Calculated, less than 50 g left.
     "beans_low": _problem("mdi:seed-outline"),
     "fault": _problem("mdi:alert"),
+    # A program stands still until the user does what "waiting_for" says.
+    "waiting": binary_sensor.binary_sensor_schema(icon="mdi:account-clock"),
     # Loads that are on
     "heater": _load("mdi:fire"),
     "pump": _load("mdi:pump"),

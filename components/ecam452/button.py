@@ -10,7 +10,7 @@ ButtonAction = ecam452_ns.enum("ButtonAction", is_class=True)
 CONF_DRINK = "drink"
 CONF_ACTION = "action"
 
-# Drink key -> wire id. Keep in sync with BREW_CMDS in ecam452_protocol.cpp.
+# Drink key -> number. Keep in sync with DRINKS in drinks.h.
 DRINKS = {
     # Coffee / espresso (accessory: any)
     "espresso": 0x01,
@@ -19,8 +19,8 @@ DRINKS = {
     "2x_espresso": 0x04,
     "doppio_pl": 0x05,
     "espresso_bs": 0xC8,
-    # Dispenser drinks (water spout)
     "americano": 0x06,
+    # Water (water spout)
     "hot_water": 0x10,
     "tea": 0x16,
     # Coffee pot (accessory: any)
@@ -37,7 +37,7 @@ DRINKS = {
     "capp_reverse": 0x0F,
     # Brew over ice (accessory: any)
     "brew_over_ice": 0x1B,
-    # Iced milk drinks (cold milk carafe)
+    # Iced (milk drinks: cold milk carafe)
     "i_americano": 0x32,
     "i_cappuccino": 0x33,
     "i_latte_macch": 0x34,
@@ -46,7 +46,7 @@ DRINKS = {
     "i_coldmilk": 0x37,
     "i_caffelatte": 0x38,
     "ice_espr": 0x39,
-    # To go, hot (hot milk carafe)
+    # To go, hot (milk drinks: hot milk carafe)
     "m_americano": 0x50,
     "m_cappuccino": 0x51,
     "m_latte_macch": 0x52,
@@ -54,7 +54,7 @@ DRINKS = {
     "m_capp_mix": 0x54,
     "m_flat_white": 0x55,
     "m_hot_milk": 0x56,
-    # To go, iced (cold milk carafe)
+    # To go, iced (milk drinks: cold milk carafe)
     "mi_over_ice": 0x64,
     "mi_americano": 0x65,
     "mi_capp": 0x66,

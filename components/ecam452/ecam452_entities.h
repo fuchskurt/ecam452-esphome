@@ -51,7 +51,7 @@ class ECAM452Select : public select::Select, public Component, public Parented<E
   const char *initial_{nullptr};
 };
 
-enum class SwitchType : uint8_t { ENERGY_SAVING, BEEP };
+enum class SwitchType : uint8_t { ENERGY_SAVING, BEEP, POWER };
 
 class ECAM452Switch : public switch_::Switch, public Parented<ECAM452> {
  public:

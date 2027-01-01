@@ -22,6 +22,7 @@ from esphome.const import (
     UNIT_LITRE,
     UNIT_MINUTE,
     UNIT_PERCENT,
+    UNIT_SECOND,
     UNIT_VOLT,
     UNIT_WATT,
 )
@@ -139,7 +140,7 @@ TYPES = {
     "brew_unit_cleanings": _counter("mdi:spray-bottle"),
     # Falls to 0 with the cleaning program of the brew unit.
     "brews_since_cleaning": _measured("mdi:counter"),
-    # Calculated from the thickness of the pucks since the refill.
+    # Calculated from the coffee that was ground since the refill.
     "beans_left": sensor.sensor_schema(
         unit_of_measurement=UNIT_GRAM,
         accuracy_decimals=0,
@@ -202,6 +203,19 @@ TYPES = {
     # Ground coffee in encoder edges.
     "puck_thickness": _measured("mdi:coffee-maker"),
     "puck_thickness_wanted": _measured("mdi:coffee-maker-outline"),
+    # From the thickness of the puck.
+    "last_dose": _measured(
+        "mdi:scale",
+        accuracy_decimals=1,
+        unit_of_measurement=UNIT_GRAM,
+        device_class=DEVICE_CLASS_WEIGHT,
+    ),
+    "last_extraction_time": _measured(
+        "mdi:timer-outline",
+        accuracy_decimals=1,
+        unit_of_measurement=UNIT_SECOND,
+        device_class=DEVICE_CLASS_DURATION,
+    ),
     "until_off": _measured(
         "mdi:timer-off",
         unit_of_measurement=UNIT_MINUTE,

@@ -41,6 +41,10 @@ void FirmwareUpdate::setup() {
 }
 
 void FirmwareUpdate::dump_config() {
+  if (this->file_ == nullptr) {
+    ESP_LOGCONFIG(TAG, "Firmware for the power board: none");
+    return;
+  }
   ESP_LOGCONFIG(TAG,
                 "Firmware for the power board:\n"
                 "  Version: %s\n"
@@ -61,13 +65,18 @@ void FirmwareUpdate::loop() {
     this->heard_ = this->since_;
     return;
   }
+  // One after the other.
+  if (this->parent_->is_installing_display())
+    return;
   // The machine and this ESP32 were unplugged for an installation. The loader listens only at the start.
   if (this->parent_->is_install_waiting()) {
+    if (this->file_ == nullptr)
+      this->parent_->forget_install();
     this->perform(true);
     return;
   }
   // An installation that has lost its supply goes on by itself.
-  if (this->parent_->is_empty() && this->repairs_ < REPAIRS) {
+  if (this->file_ != nullptr && this->parent_->is_empty() && this->repairs_ < REPAIRS) {
     this->repairs_++;
     ESP_LOGW(TAG, "The power board has no firmware");
     this->perform(true);
@@ -105,6 +114,11 @@ void FirmwareUpdate::check() {
   }
   if (this->update_info_.current_version.empty())
     return;
+  if (this->file_ == nullptr) {
+    this->update_info_.latest_version = this->update_info_.current_version;
+    this->tell_(update::UPDATE_STATE_NO_UPDATE);
+    return;
+  }
   const bool is_new = this->update_info_.current_version != this->update_info_.latest_version;
   this->tell_(is_new ? update::UPDATE_STATE_AVAILABLE : update::UPDATE_STATE_NO_UPDATE);
   // An automation that installs must not repeat a failed installation without an end.
@@ -117,6 +131,10 @@ void FirmwareUpdate::check() {
 void FirmwareUpdate::perform(bool force) {
   if (this->state_ != update::UPDATE_STATE_AVAILABLE && !force)
     return;
+  if (this->file_ == nullptr) {
+    this->parent_->tell_request("Update refused: this ESP32 has no firmware for the power board");
+    return;
+  }
   if (!this->parent_->install(this->file_, this->length_))
     this->publish_state();
 }

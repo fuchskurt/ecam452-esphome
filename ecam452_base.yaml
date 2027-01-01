@@ -36,6 +36,10 @@ update:
   - platform: ecam452
     id: power_board_update
     name: "Power Board Firmware"
+  - platform: ecam452
+    board: display
+    id: display_update
+    name: "Display Firmware"
 
 binary_sensor:
   - platform: ecam452
@@ -55,6 +59,8 @@ binary_sensor:
       name: "Beans Low"
     fault:
       name: "Machine Fault"
+    waiting:
+      name: "Waiting For You"
     heater:
       name: "Heater"
     pump:
@@ -184,6 +190,10 @@ sensor:
       name: "Puck Thickness"
     puck_thickness_wanted:
       name: "Puck Thickness Wanted"
+    last_dose:
+      name: "Last Dose"
+    last_extraction_time:
+      name: "Last Extraction Time"
     until_off:
       name: "Time Until Off"
 
@@ -201,6 +211,12 @@ text_sensor:
       name: "Water Level"
     warnings:
       name: "Machine Warnings"
+    last_request:
+      name: "Last Request"
+    brew_phase:
+      name: "Brew Phase"
+    waiting_for:
+      name: "Waiting For"
     favorites:
       name: "Favorite Drinks"
     serial:
@@ -235,6 +251,8 @@ select:
 
 switch:
   - platform: ecam452
+    power:
+      name: "Power"
     energy_saving:
       name: "Machine: Energy Saving"
     beep:
