@@ -223,6 +223,8 @@ class ECAM452 : public Component,
   void run(Function function);
   // The water filter was taken out, and no new one follows.
   void remove_filter();
+  // Take back the picture rate that only the display can set, if its picture cannot be read.
+  void end_quick_display();
   void power_on() { this->run(Function::SWITCH_ON); }
   void power_off() { this->run(Function::SWITCH_OFF); }
   void power_toggle();
@@ -322,6 +324,8 @@ class ECAM452 : public Component,
     return this->new_pictures_ != 0 ? this->new_pictures_ : this->talk_.glance().pictures;
   }
   // Version that this ESP32 can install, 0 for none.
+  // Whether the machine waits, so that a connection of the network, which can stop the loop for seconds, delays nothing.
+  bool may_connect() const { return this->state_.is_ready() || this->state_.is_standby(); }
   void set_offer(Part part, uint32_t version) { this->offers_[static_cast<size_t>(part)] = version; }
   // Content of a tile, empty for none.
   void set_tile(uint8_t place, std::vector<uint8_t> content) { this->talk_.set_tile(place, std::move(content)); }

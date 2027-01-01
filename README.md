@@ -89,7 +89,8 @@ display, and checks each request.
 - `Drink:` Coffee, Milk and Water of the running or last drink.
 - Brew unit and grinder: position, motor, Grinder, Puck Thickness and the wanted one, Last Dose in grams, Last Extraction Time.
 - Display Program: `Pictures`, or `Plain` without them. `slow` and `pull the plug once` tell that its processor has not its full clock.
-  Display With 60 Hz is turned on only at the display, after the user has seen the picture.
+  Display With 60 Hz is turned on only at the display, after the user has seen the picture. End Display With 60 Hz takes it back, if the
+  picture cannot be read any more.
 - Mains Voltage and Frequency, Time Until Off, Last Fault, Reset Cause, Remote Control Allowed.
 - Link Errors Display and Link Errors WiFi Module: damaged messages that the power board has got since its start.
 - Lifetime counters: all drinks, coffees with milk, black coffees, each usual drink, iced coffees, cold brews, drinks to go, cups by
@@ -134,7 +135,7 @@ The machine has to be on and ready. Each program except Descale and Empty Water 
 | ------------------- | ----------------------------------------------------------------------------------------------- |
 | Rinse               | Place a vessel under the outlets                                                                |
 | Clean Milk Carafe   | Attach the milk carafe, turn its dial to Clean and place a vessel                               |
-| Descale             | Fill descaler and water into the tank, attach the water spout and place a vessel for 2 l. It takes some minutes and needs fresh water later. **It cannot be taken back: the machine goes on with it at each start until it is done** |
+| Descale             | Take the water filter out if there is one. Fill 100 ml of descaler and 1 l of water into the tank, attach the water spout and place a vessel for 2 l. Empty the vessel each time it asks for fresh water, as it has room for one tank only, and put the filter in after the first rinse. **It cannot be taken back: the machine goes on with it at each start until it is done** |
 | New Filter          | Put the filter into the tank, attach the water spout and place a vessel                         |
 | Filter Taken Out    | Nothing flows. The machine then counts the limescale as without a filter                        |
 | Empty Water Circuit | Attach the water spout and place a vessel. It asks for an empty tank later                      |
@@ -182,6 +183,8 @@ The display shows up to six entities of Home Assistant after a touch in the stan
 - A question mark behind the name, such as `switch.boiler?`, lets the display ask before it switches. It always asks for a `cover` that is a
   door, a garage or a gate.
 - Name and unit are those of Home Assistant. The symbol follows its icon, for example `mdi:washing-machine`, then the device class.
+- A window or a door is open or closed, and other binary sensors have words that fit to their device class. Numbers get at most two decimals
+  below 10 and one above, with the sign of the language of the display.
 - Names have room for 24 bytes, values for 16 and units for 8.
 - **Permission:** in Home Assistant open the ESPHome integration, the options of this device, and allow it to perform actions.
 
@@ -250,8 +253,10 @@ substitutions:
 This address is a file in the folder `www` of the configuration of Home Assistant. The server has to send parts of a file (`Range`).
 
 "Display Pictures" looks for a new version every 6 hours, and **Install** sends it to the display. The first time takes about 11 minutes by simulation, and the machine
-can make drinks meanwhile. Only parts that differ are loaded. After a loss of the network or the supply press **Install** again: it goes on with
-what is missing. The display shows the new pictures after its next standby. Its firmware has to know these messages, so update it first.
+can make drinks meanwhile. While it makes one, no new connection to the server begins, so that Cancel Brew is not late. Only parts that differ
+are loaded. After a loss of the network or the supply press **Install** again: it goes on with
+what is missing. The display shows the new pictures after its next standby. It uses only those of its own version, so update its firmware first. Until the
+pictures of the new version are there it shows plain pages.
 
 "Repair Display Pictures" compares all of them with the file, also with the same version, and writes what differs. Press it if "Display Program" tells
 `Plain` or a picture is missing, although "Display Pictures" is up to date.

@@ -376,6 +376,12 @@ button:
     action: beans_refilled
     name: "Beans Refilled"
     icon: mdi:seed-plus
+  # Takes the 60 pictures per second back, if the display cannot be read with them.
+  - platform: ecam452
+    action: end_quick_display
+    name: "End Display With 60 Hz"
+    icon: mdi:monitor-off
+    entity_category: config
   # Compares the pictures of the display with the file, also with the same version, and writes what differs.
   - platform: template
     name: "Repair Display Pictures"

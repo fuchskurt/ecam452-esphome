@@ -18,7 +18,8 @@
 #include "ecam452_protocol.h"
 
 #include <algorithm>
-#include <cstring>
+#include <cstdio>
+#include <cstdlib>
 
 namespace esphome::ecam452 {
 
@@ -26,6 +27,8 @@ namespace esphome::ecam452 {
 static constexpr size_t NAME_MAX_BYTES = 24;
 static constexpr size_t VALUE_MAX_BYTES = 16;
 static constexpr size_t UNIT_MAX_BYTES = 8;
+// Longest number that is rounded.
+static constexpr size_t NUMBER_MAX_BYTES = 32;
 
 enum class Symbol : uint8_t {
   LAMP = 0,
@@ -156,11 +159,72 @@ const char *tile_action(const TileChoice &choice, const TileState &state) {
   return nullptr;
 }
 
-// The display knows only the words for on and off.
+struct StateWords {
+  const char *device_class;
+  const char *off[2];  // German and English
+  const char *on[2];
+};
+
+// Words for the states of a binary sensor. The display itself has those for on and off.
+static constexpr StateWords STATES[] = {
+    {"window", {"zu", "closed"}, {"offen", "open"}},
+    {"door", {"zu", "closed"}, {"offen", "open"}},
+    {"garage_door", {"zu", "closed"}, {"offen", "open"}},
+    {"opening", {"zu", "closed"}, {"offen", "open"}},
+    {"motion", {"ruhig", "clear"}, {"Bewegung", "motion"}},
+    {"occupancy", {"frei", "clear"}, {"belegt", "occupied"}},
+    {"presence", {"weg", "away"}, {"da", "home"}},
+    {"moisture", {"trocken", "dry"}, {"nass", "wet"}},
+    {"battery", {"gut", "normal"}, {"schwach", "low"}},
+    {"problem", {"gut", "OK"}, {"Problem", "problem"}},
+    {"smoke", {"gut", "clear"}, {"Rauch", "smoke"}},
+    {"gas", {"gut", "clear"}, {"Gas", "gas"}},
+};
+
+// Give a number at most two decimals below 10 and one above, with the sign of the language. Other texts stay.
+static std::string number_of(const std::string &text, bool is_english) {
+  const size_t point = text.find('.');
+  const size_t first = !text.empty() && text[0] == '-' ? 1 : 0;
+  const auto is_digit = [](char byte) { return byte >= '0' && byte <= '9'; };
+  if (point == std::string::npos || point <= first || point + 1 == text.size() || text.size() > NUMBER_MAX_BYTES ||
+      !std::all_of(text.begin() + first, text.begin() + point, is_digit) ||
+      !std::all_of(text.begin() + point + 1, text.end(), is_digit))
+    return text;
+  const size_t most = point - first == 1 ? 2 : 1;
+  std::string out = text;
+  if (text.size() - point - 1 > most) {
+    char shown[NUMBER_MAX_BYTES + 4];
+    std::snprintf(shown, sizeof(shown), "%.*f", static_cast<int>(most), std::strtod(text.c_str(), nullptr));
+    out = shown;
+  }
+  if (!is_english)
+    std::replace(out.begin(), out.end(), '.', ',');
+  return out;
+}
+
+bool is_lost_state(const std::string &entity, const std::string &state) {
+  // A scene or a script that was never used has the state "unknown", and can be started.
+  const bool is_start = entity.rfind("scene.", 0) == 0 || entity.rfind("script.", 0) == 0;
+  return state == "unavailable" || (state == "unknown" && !is_start);
+}
+
 static std::string value_of(const TileChoice &choice, const TileState &state, bool is_english) {
   const std::string domain = choice.domain();
   if (domain == "scene")
-    return "";
+    return is_english ? "Scene" : "Szene";
+  if (domain == "script") {
+    if (is_on(choice, state))
+      return is_english ? "running" : "läuft";
+    return is_english ? "Script" : "Skript";
+  }
+  if (domain == "sensor")
+    return number_of(state.state, is_english);
+  if (domain == "binary_sensor" && (state.state == "on" || state.state == "off")) {
+    for (const StateWords &each : STATES) {
+      if (state.device_class == each.device_class)
+        return (state.state == "on" ? each.on : each.off)[is_english ? 1 : 0];
+    }
+  }
   if (domain == "cover" && !is_english) {
     static constexpr struct {
       const char *state;

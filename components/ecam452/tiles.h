@@ -46,6 +46,8 @@ struct TileState {
   bool is_old{true};  // the state is not the newest one
 };
 
+// Whether the state of an entity tells that it has none now.
+bool is_lost_state(const std::string &entity, const std::string &state);
 // Action of Home Assistant for a touch, nullptr for an entity that is only shown.
 const char *tile_action(const TileChoice &choice, const TileState &state);
 // Content for the display without the place.

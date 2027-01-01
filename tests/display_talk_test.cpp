@@ -229,11 +229,13 @@ struct Bench {
   PictureInstaller pictures;
   DisplayTalk::Around around{true, true, {0xCE, 1, 4, 31, 12}};
   uint32_t now{1000};
+  uint32_t version{0x010203};  // of the display
+  bool may_connect{true};
   std::vector<uint8_t> presses;
 
   // One turn of the loop, and the time of a message to the display and back.
   Bytes step() {
-    this->pictures.loop(this->now);
+    this->pictures.loop(this->now, this->may_connect);
     const Bytes request = this->talk.poll(this->now, this->around, this->pictures);
     this->now += 10;
     if (!request.empty()) {
@@ -255,7 +257,7 @@ struct Bench {
   void install(const Bytes &file) {
     this->network.file = file;
     this->display.written.clear();
-    this->pictures.begin(&this->network, this->now);
+    this->pictures.begin(&this->network, this->version, this->now);
   }
   bool finish(uint32_t limit = 600000) {
     for (const uint32_t end = this->now + limit; this->now < end && this->pictures.is_running();)
@@ -406,10 +408,28 @@ static void test_pictures() {
     bench.pictures.end();
   }
   {
+    scenario = "another version";
+    bench.version = 0x010204;
+    bench.install(make_file(sectors, 3));
+    CHECK(!bench.finish() && bench.pictures.error() != nullptr && bench.display.written.empty());
+    bench.version = 0x010203;
+    bench.pictures.end();
+  }
+  {
     scenario = "the same again";
     const size_t loaded = bench.network.loaded;
     bench.install(make_file(sectors, 3));
     CHECK(bench.finish() && bench.display.written.empty() && bench.network.loaded - loaded == 16 + 101 * 8);
+    bench.pictures.end();
+  }
+  {
+    scenario = "a program of the machine";
+    bench.may_connect = false;
+    bench.network.opened = 0;
+    bench.install(make_file(sectors, 3));
+    CHECK(!bench.finish(120000) && bench.pictures.is_running() && bench.network.opened == 0);
+    bench.may_connect = true;
+    CHECK(bench.finish() && bench.has(sectors));
     bench.pictures.end();
   }
   {
@@ -418,6 +438,7 @@ static void test_pictures() {
       sectors[place][5] ^= 1;
     bench.network.opened = 0;
     const size_t loaded = bench.network.loaded;
+    bench.version = 0x010204;
     bench.install(make_file(sectors, 4));
     // The index has to come again, as the display erases it first.
     CHECK(bench.finish() && bench.has(sectors) && bench.display.written == std::vector<size_t>({20, 90, 0}));
@@ -432,6 +453,7 @@ static void test_pictures() {
       sector[1] ^= 0x55;
     bench.network.broken = 4;
     bench.display.damaged = 2;
+    bench.version = 0x010205;
     bench.install(make_file(sectors, 5));
     for (int i = 0; i < 4; i++) {
       bench.run(1500);
@@ -551,7 +573,24 @@ static void test_tiles() {
   CHECK(tile_content({"cover.x", false}, {"open", "", "", "shutter", "mdi:window-shutter", false}, false)[2] == 8);
   // A scene has no state to show, and an entrance never opens by one touch.
   CHECK(tile_content({"scene.tv", false}, {"2026-12-31T20:00:00", "TV", "", "", "", false}, false) ==
-        Bytes({1, 0, 7, 2, 'T', 'V', 0, 0}));
+        Bytes({1, 0, 7, 2, 'T', 'V', 5, 'S', 'z', 'e', 'n', 'e', 0}));
+  for (const char *own : {"scene.tv", "script.tv"})
+    CHECK(!is_lost_state(own, "unknown") && is_lost_state(own, "unavailable") &&
+          tile_content({own, false}, {"unknown", "", "", "", "", false}, false)[0] == 1);
+  CHECK(is_lost_state("sensor.a", "unknown") && !is_lost_state("sensor.a", "4"));
+  // Words and numbers as the user expects them.
+  const auto value = [](const char *entity, const char *state, const char *device_class, bool is_english) {
+    const Bytes own = tile_content({entity, false}, {state, "", "", device_class, "", false}, is_english);
+    const size_t place = 3 + 1 + own[3];
+    return std::string(own.begin() + place + 1, own.begin() + place + 1 + own[place]);
+  };
+  CHECK(value("binary_sensor.a", "on", "window", false) == "offen" && value("binary_sensor.a", "off", "window", true) == "closed");
+  CHECK(value("binary_sensor.a", "on", "motion", false) == "Bewegung" && value("binary_sensor.a", "on", "", false) == "on");
+  CHECK(value("script.a", "on", "", false) == "läuft" && value("script.a", "off", "", true) == "Script");
+  CHECK(value("sensor.a", "4.5", "", false) == "4,5" && value("sensor.a", "4.5", "", true) == "4.5");
+  CHECK(value("sensor.a", "4.2345678", "", false) == "4,23" && value("sensor.a", "-21.4567", "", true) == "-21.5");
+  CHECK(value("sensor.a", "1013", "", false) == "1013" && value("sensor.a", "1.2.3", "", false) == "1.2.3");
+  CHECK(value("sensor.a", "9.999", "", false) == "10,00" && value("sensor.a", "ready", "", false) == "ready");
   CHECK(tile_content({"cover.garage", false}, {"closed", "", "", "garage", "", false}, false)[0] == 2);
   CHECK(tile_content({"cover.blind", false}, {"closed", "", "", "blind", "", false}, false)[0] == 1);
   const Bytes german = tile_content({"cover.a", false}, {"closed", "", "", "", "", false}, false);

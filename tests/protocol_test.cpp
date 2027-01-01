@@ -127,7 +127,11 @@ static void test_questions() {
   };
   CHECK(text(Function::READY, 0) == "Nothing");
   CHECK(text(Function::DRINK, 2) == "Fill the tank, the program goes on by itself");
-  CHECK(text(Function::DESCALE, 2).find("Rinse the tank") == 0);
+  CHECK(text(Function::DESCALE, 2).find("Empty the vessel") == 0);
+  CHECK(text(Function::DESCALE, 2).find("water filter") == std::string::npos);
+  state.progress = 76;
+  CHECK(text(Function::DESCALE, 2).find("water filter") != std::string::npos);
+  state.progress = 0;
   CHECK(text(Function::DESCALE, 9) == "Attach the water spout");
   state.drink = 8;
   CHECK(text(Function::DRINK, 9) == "Attach the milk carafe again");

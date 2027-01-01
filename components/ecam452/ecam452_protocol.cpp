@@ -265,12 +265,18 @@ static const char *confirm_text(const MachineState &state) {
 
 // The function decides, as the display does.
 const char *question_text(const MachineState &state) {
-  const bool is_rinsed = state.function == Function::DESCALE || state.function == Function::FILLING;
   switch (state.question) {
     case 0:
       return "Nothing";
     case 2:
-      if (is_rinsed)
+      if (state.function == Function::DESCALE) {
+        // The vessel has room for one tank, and the filter comes back after the first rinse.
+        return state.progress > 50
+                   ? "Empty the vessel and put it back. Rinse the tank, put the water filter in if there is one, and fill "
+                     "the tank with fresh water, then confirm"
+                   : "Empty the vessel and put it back. Rinse the tank and fill it with fresh water, then confirm";
+      }
+      if (state.function == Function::FILLING)
         return "Rinse the tank and fill it with fresh water, then confirm";
       return state.function == Function::CHANGE_FILTER ? "Fill the tank, then confirm"
                                                        : "Fill the tank, the program goes on by itself";
@@ -333,7 +339,8 @@ const char *program_text(Function function) {
 const char *preparation_text(Function function) {
   switch (function) {
     case Function::DESCALE:
-      return "Fill descaler and water into the tank, attach the water spout and place a vessel for 2 l, then confirm";
+      return "Take the water filter out if there is one, fill 100 ml of descaler and 1 l of water into the tank, attach "
+             "the water spout and place a vessel for 2 l, then confirm";
     case Function::EMPTY:
       return "Attach the water spout and place a vessel, then confirm";
     default:

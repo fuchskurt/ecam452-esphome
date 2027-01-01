@@ -490,6 +490,11 @@ void ECAM452::remove_filter() {
   this->tell_request("The water filter is taken out");
 }
 
+void ECAM452::end_quick_display() {
+  this->set_display_(DISPLAY_QUICK, 0);
+  this->tell_request("The display goes back to its usual picture rate");
+}
+
 void ECAM452::power_toggle() { this->run(this->state_.is_standby() ? Function::SWITCH_ON : Function::SWITCH_OFF); }
 
 // ---------------------------------------------------------------------------
@@ -1334,7 +1339,7 @@ void ECAM452::run_talk_() {
   if (this->display_.is_running()) {
     this->pictures_.hold(now);
   } else {
-    this->pictures_.loop(now);
+    this->pictures_.loop(now, this->may_connect());
   }
   this->talk_.set_news(this->news_());
   const bool may_ask = this->may_ask_display_() && this->display_.is_idle() &&
@@ -1435,7 +1440,7 @@ bool ECAM452::install_pictures(PictureSource *source) {
     return false;
   }
   ESP_LOGI(TAG, "Installing the pictures of the display");
-  this->pictures_.begin(source, millis());
+  this->pictures_.begin(source, parse_version(this->display_.version().c_str()), millis());
   return true;
 }
 

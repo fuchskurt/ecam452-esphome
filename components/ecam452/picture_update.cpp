@@ -105,7 +105,7 @@ void PictureUpdate::loop() {
 
 void PictureUpdate::check() {
   if (!this->has_file_ || this->is_reading_ || this->parent_->get_pictures().is_running() ||
-      this->parent_->is_installing() || this->parent_->is_installing_display())
+      this->parent_->is_installing() || this->parent_->is_installing_display() || !this->parent_->may_connect())
     return;
   this->head_.clear();
   this->is_reading_ = true;

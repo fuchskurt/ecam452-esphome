@@ -113,7 +113,7 @@ void HomeTiles::subscribe_(Watched *watched, const char *attribute, std::string 
   api::global_api_server->subscribe_home_assistant_state(
       watched->entity.c_str(), attribute, [this, watched, member](StringRef value) {
         // Without a value the last one stays, and is shown as an old one.
-        const bool is_lost = member == &TileState::state && (value == "unavailable" || value == "unknown");
+        const bool is_lost = member == &TileState::state && is_lost_state(watched->entity, value.str());
         if (!is_lost)
           watched->state.*member = value.str();
         if (member == &TileState::state)

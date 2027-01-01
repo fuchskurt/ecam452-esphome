@@ -90,8 +90,11 @@ class PictureInstaller {
   static constexpr uint8_t RESULT_BUSY = 1;
   static constexpr uint8_t RESULT_REFUSED = 2;
 
-  // Install the file of a `source`, which has to stay there.
-  void begin(PictureSource *source, uint32_t now) {
+  // Install the file of a `source`, which has to stay there, for a display with the version `display`, 0 if that is not
+  // known. The display uses no surface of another version.
+  void begin(PictureSource *source, uint32_t display, uint32_t now) {
+    this->display_ = display;
+    this->may_connect_ = false;
     this->source_ = source;
     this->table_.clear();
     this->failures_ = 0;
@@ -132,10 +135,20 @@ class PictureInstaller {
     return 99.0f * (this->total_ - this->wanted_.count() - this->queue_.size()) / this->total_;
   }
 
-  // Read the file, as far as there is room for it.
-  void loop(uint32_t now) {
+  // Read the file, as far as there is room for it. A connection can stop the loop for seconds, so a new one begins only
+  // if it `may_connect`.
+  void loop(uint32_t now, bool may_connect = true) {
+    this->may_connect_ = may_connect;
     if (!this->is_running())
       return;
+    if (this->must_open_) {
+      if (!may_connect) {
+        // It waits for the machine, not for the display.
+        this->heard_ = now;
+        return;
+      }
+      this->open_(this->position_, this->end_ - this->position_, now);
+    }
     if (this->state_ >= State::COMPARING && now - this->heard_ >= SILENT_MS) {
       this->finish_(State::FAILED, "the display does not answer");
       return;
@@ -247,6 +260,7 @@ class PictureInstaller {
   void finish_(State state, const char *error) {
     this->source_->close();
     this->is_open_ = false;
+    this->must_open_ = false;
     this->queue_.clear();
     this->table_.clear();
     this->table_.shrink_to_fit();
@@ -260,7 +274,9 @@ class PictureInstaller {
     this->open_(offset, length, now);
   }
   void open_(size_t offset, size_t length, uint32_t now) {
-    this->source_->open(offset, length);
+    this->must_open_ = !this->may_connect_;
+    if (this->may_connect_)
+      this->source_->open(offset, length);
     this->is_open_ = true;
     this->position_ = offset;
     this->end_ = offset + length;
@@ -281,6 +297,8 @@ class PictureInstaller {
 
   // Read bytes of the open part to the end of `into`, which gets at most `length`. Returns false after a fault.
   bool take_(std::vector<uint8_t> &into, size_t length, uint32_t now) {
+    if (this->must_open_)
+      return true;
     uint8_t bytes[CHUNK];
     const int count = this->source_->read(bytes, std::min(length - into.size(), CHUNK));
     if (count > 0) {
@@ -301,6 +319,10 @@ class PictureInstaller {
     if (this->state_ == State::HEAD) {
       if (!PictureHead::parse(this->loaded_, this->head_)) {
         this->finish_(State::FAILED, "the file has no pictures for the display");
+        return;
+      }
+      if (this->display_ != 0 && this->head_.version != this->display_) {
+        this->finish_(State::FAILED, "they are for another version of the display than its firmware");
         return;
       }
       // The last entry has the length of the file.
@@ -474,7 +496,8 @@ class PictureInstaller {
   std::deque<Packed> queue_;                  // at most two
   size_t total_{0};
   size_t compared_{0};
-  size_t position_{0};  // next byte of the open part
+  uint32_t display_{0};  // version of the display, 0 if it is not known
+  size_t position_{0};   // next byte of the open part
   size_t end_{0};
   const char *error_{nullptr};
   uint32_t got_{0};     // last byte of the network
@@ -487,6 +510,8 @@ class PictureInstaller {
   uint8_t restarts_{0};
   State state_{State::IDLE};
   bool is_open_{false};
+  bool may_connect_{false};
+  bool must_open_{false};  // the open part waits for a connection
   bool is_waiting_{false};
   bool is_store_{false};
 };
