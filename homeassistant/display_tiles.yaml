@@ -1,0 +1,90 @@
+blueprint:
+  name: Tiles on the display of the coffee machine
+  description: >
+    Chooses what the display of the ECAM452 shows in its standby, without writing the names of the entities. Saving the automation sends the
+    choice to the machine, which keeps it.
+  domain: automation
+  author: fuchskurt
+  source_url: https://github.com/fuchskurt/ecam452-esphome/blob/main/homeassistant/display_tiles.yaml
+  homeassistant:
+    min_version: 2024.6.0
+  input:
+    machine:
+      name: Coffee machine
+      selector:
+        device:
+          filter:
+            - integration: esphome
+    tile_1:
+      name: Tile 1
+      default: ""
+      selector: &tile
+        entity:
+          filter:
+            - domain: [light, switch, cover, scene, script, sensor, binary_sensor]
+    tile_2:
+      name: Tile 2
+      default: ""
+      selector: *tile
+    tile_3:
+      name: Tile 3
+      default: ""
+      selector: *tile
+    tile_4:
+      name: Tile 4
+      default: ""
+      selector: *tile
+    tile_5:
+      name: Tile 5
+      default: ""
+      selector: *tile
+    tile_6:
+      name: Tile 6
+      default: ""
+      selector: *tile
+    careful:
+      name: Ask before these are switched
+      description: Doors, garages and gates always ask.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: [light, switch, cover, scene, script]
+
+mode: restart
+
+triggers:
+  # Saving an automation loads it again.
+  - trigger: event
+    event_type: automation_reloaded
+  - trigger: homeassistant
+    event: start
+
+variables:
+  machine: !input machine
+  careful: !input careful
+  tiles:
+    - !input tile_1
+    - !input tile_2
+    - !input tile_3
+    - !input tile_4
+    - !input tile_5
+    - !input tile_6
+
+actions:
+  - repeat:
+      for_each: "{{ tiles }}"
+      sequence:
+        - variables:
+            wanted: "{{ repeat.item ~ ('?' if repeat.item in careful else '') }}"
+            into: >-
+              {{ device_entities(machine) | select('search', '^text[.].*_display_tile_' ~ repeat.index ~ '$') | first | default('') }}
+        # What is there already is not written again.
+        - if: "{{ into != '' and states(into) not in ['unavailable', 'unknown', wanted] }}"
+          then:
+            - action: text.set_value
+              target:
+                entity_id: "{{ into }}"
+              data:
+                value: "{{ wanted }}"
