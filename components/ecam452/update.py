@@ -46,7 +46,7 @@ def crc32_mpeg2(data):
 # Mark of the file, shortest and longest firmware, unit of its length, and check value.
 BOARDS = {
     POWER: (b"ECMU", 8, 124 * 1024 - 8, 8, zlib.crc32),
-    DISPLAY: (b"ECDU", 0x400, 0xC0000, 4, crc32_mpeg2),
+    DISPLAY: (b"ECDU", 0x400, 96 * 1024 - 16, 16, crc32_mpeg2),
 }
 
 

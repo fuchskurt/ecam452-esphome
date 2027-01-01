@@ -200,7 +200,7 @@ messages, and `components/ecam452/display_installer.h` uses them:
   firmware.
 - An installation asks with `f5 01`, restarts the firmware with `f5 02` if it runs, and repeats `f5 01` until the loader answers. Then come
   `f5 03` until the flash is erased, `f5 04` for each 160 bytes, `f5 05` until the firmware is checked and `f5 06`. It ends when the new
-  version answers and has confirmed its place.
+  version still answers 10 s after its first answer.
 - Each try of a request has a new tag, and the answers to the last eight tries of the current request count. All requests can be repeated.
 - If the display restarts in the middle, the installation begins anew, at most three times.
 

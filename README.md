@@ -147,12 +147,14 @@ update:
 ```
 
 1. Turn the machine off. The display must have power: if it has none, turn the machine on and off again.
-2. Press **Install** at "Display Firmware". It takes a few minutes, and the display stays dark meanwhile. No drink can be started.
+2. Press **Install** at "Display Firmware". It takes less than a minute, and the display stays dark meanwhile. Only the light of the key hot is
+   on. No drink can be started.
 
-The display has room for two firmwares. The running one stays until the new one is complete, and comes back if the new one does not
-start. If the display or the ESP32 restarts meanwhile, the installation begins anew, at most three times. A display without any
-firmware gets this one by itself, at most three times after each start of the ESP32. Power board and display are installed one after the other. The power
-board has to have the version of the messages that this component knows, so install its firmware first.
+The display has room for one firmware of at most 98288 bytes. The installation erases the old one first, so the display stays dark until the
+new one is complete. If the display or the ESP32 restarts meanwhile, the installation begins anew, at most three times. At the end the new
+firmware has to run for 10 s. If it crashes, install another one: the loader of the display takes it between two starts. A display without
+a firmware gets this one by itself, at most three times after each start of the ESP32. Power board and display are installed one after the
+other. The power board has to have the version of the messages that this component knows, so install its firmware first.
 
 ### Tests
 

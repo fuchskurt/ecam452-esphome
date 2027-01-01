@@ -29,8 +29,8 @@ static const char *scenario = "";
     } \
   } while (false)
 
-static const size_t SECTOR = 4096;
-static const size_t ROOM = 0xC0000;
+static const size_t SECTORS = 12;
+static const size_t ROOM = 98288;
 
 static uint32_t word(const Bytes &bytes, size_t place) {
   uint32_t value = 0;
@@ -42,19 +42,11 @@ static uint32_t word(const Bytes &bytes, size_t place) {
 struct Place {
   Bytes flash = Bytes(ROOM, 0xFF);
   bool has_seal{false};
-  uint32_t number{0};
   uint32_t length{0};
   uint32_t crc{0};
   uint32_t version{0};
-  int starts{3};
-  bool is_confirmed{false};
 
-  uint8_t state() const {
-    if (!this->has_seal || packet_crc(this->flash, this->length) != this->crc)
-      return 0;
-    return this->is_confirmed ? 2 : this->starts > 0 ? 1 : 3;
-  }
-  bool can_start() const { return this->state() == 1 || this->state() == 2; }
+  bool can_start() const { return this->has_seal && packet_crc(this->flash, this->length) == this->crc; }
 };
 
 // Display board with its loader, as docs/display-update.md describes it.
@@ -62,73 +54,54 @@ class Display {
  public:
   enum class Mode { OFF, LOADER, BOOTING, FIRMWARE };
 
-  Place places[2];
+  Place place;
   Mode mode{Mode::OFF};
   uint32_t since{0};
   uint32_t last_request{0};
   bool is_held{false};
-  int running{-1};
   int erase_ms{2};        // for each sector
-  uint32_t look_ms{150};  // until the loader has read its places
-  uint32_t check_ms{200};  // for the check of a firmware
   int refused_restarts{0};
   int missed_windows{0};  // starts in which the loader hears nothing
   uint8_t messages{1};
   int broken_writes{0};   // the flash fails
   uint32_t dead_version{0};    // this firmware crashes
   uint32_t crash_ms{0};        // so long after its start
-  uint32_t confirm_ms{10000};
   int restarts{0}, begins{0}, writes{0}, finishes{0};
   bool was_restarted_by_request{false};
 
-  void install_old(int place, uint32_t version, bool is_confirmed = true) {
-    Place &p = this->places[place];
+  void install_old(uint32_t version) {
+    Place &p = this->place;
     p.length = 2048;
     std::fill(p.flash.begin(), p.flash.begin() + p.length, 0x42);
     p.crc = packet_crc(p.flash, p.length);
     p.version = version;
-    p.number = ++this->numbers_;
     p.has_seal = true;
-    p.is_confirmed = is_confirmed;
   }
   void reset(uint32_t now) {
     this->restarts++;
     this->mode = Mode::LOADER;
     this->since = now;
     this->is_held = false;
-    this->target_ = -1;
-    this->running = -1;
+    this->is_open_ = false;
     this->is_deaf_ = this->missed_windows > 0;
     if (this->is_deaf_)
       this->missed_windows--;
   }
-  int next() const {
-    int best = -1;
-    for (int i = 0; i < 2; i++) {
-      if (this->places[i].can_start() && (best < 0 || this->places[i].number > this->places[best].number))
-        best = i;
-    }
-    return best;
-  }
   void step(uint32_t now) {
     if (this->mode == Mode::LOADER) {
-      if (this->target_ >= 0 && this->left_ > 0 && now - this->erased_ >= static_cast<uint32_t>(this->erase_ms)) {
+      if (this->is_open_ && this->left_ > 0 && now - this->erased_ >= static_cast<uint32_t>(this->erase_ms)) {
         this->erased_ = now;
         this->left_--;
       }
-      const bool is_over = this->is_held ? now - this->last_request >= 10000 : now - this->since >= 300;
+      const bool is_over = this->is_held ? now - this->last_request >= 10000 : now - this->since >= 500;
       if (is_over)
         this->boot_(now);
     } else if (this->mode == Mode::BOOTING && now - this->since >= 500) {
       this->mode = Mode::FIRMWARE;
       this->since = now;
     } else if (this->mode == Mode::FIRMWARE) {
-      Place &p = this->places[this->running];
-      if (p.version == this->dead_version && now - this->since >= this->crash_ms) {
+      if (this->place.version == this->dead_version && now - this->since >= this->crash_ms)
         this->reset(now);
-      } else if (now - this->since >= this->confirm_ms) {
-        p.is_confirmed = true;
-      }
     }
   }
   bool hears() const {
@@ -145,11 +118,9 @@ class Display {
     uint8_t result = 0;
     uint16_t progress = 0;
     bool restarts = false, starts = false;
-    const bool is_looking = is_loader && now - this->since < this->look_ms;
     switch (command) {
       case 1:
         CHECK(request.size() == 2);
-        result = is_looking ? 1 : 0;
         break;
       case 2:
         CHECK(request == Bytes({0xF5, 2, 0xB0, 7}));
@@ -166,56 +137,45 @@ class Display {
           result = 2;
           break;
         }
-        if (is_looking) {
-          result = 1;
-          break;
-        }
         const Bytes wish(request.begin() + 2, request.end());
-        if (this->target_ < 0 || wish != this->wish_) {
+        if (!this->is_open_ || wish != this->wish_) {
           this->begins++;
           this->wish_ = wish;
-          this->target_ = this->choose_();
-          Place &p = this->places[this->target_];
+          this->is_open_ = true;
+          Place &p = this->place;
           p.has_seal = false;
           std::fill(p.flash.begin(), p.flash.end(), 0xFF);
-          this->sectors_ = this->left_ = (word(request, 2) + SECTOR - 1) / SECTOR;
+          this->left_ = SECTORS;
           this->erased_ = now;
         }
         if (this->left_ > 0) {
           result = 1;
-          progress = 1000 * (this->sectors_ - this->left_) / this->sectors_;
+          progress = 1000 * (SECTORS - this->left_) / SECTORS;
         }
         break;
       }
       case 4: {
-        if (!is_loader || this->target_ < 0 || this->left_ > 0) {
+        if (!is_loader || !this->is_open_ || this->left_ > 0) {
           result = 2;
           break;
         }
         const size_t offset = word(request, 2), length = request.size() - 6;
-        CHECK(offset % 4 == 0 && length % 4 == 0 && length >= 4 && length <= 160);
+        CHECK(offset % 16 == 0 && length % 16 == 0 && length >= 16 && length <= 160);
         if (this->broken_writes > 0 && offset > 1000) {
           this->broken_writes--;
+          this->is_open_ = false;
           result = 3;
           break;
         }
         this->writes++;
         for (size_t i = 0; i < length; i++)
-          this->places[this->target_].flash[offset + i] &= request[6 + i];
+          this->place.flash[offset + i] &= request[6 + i];
         break;
       }
       case 5: {
-        if (is_loader && this->target_ >= 0 && this->check_since_ == 0) {
-          this->check_since_ = now | 1;
-          this->finishes++;
-        }
-        if (is_loader && this->target_ >= 0 && now - this->check_since_ < this->check_ms) {
-          result = 1;
-          break;
-        }
-        this->check_since_ = 0;
-        Place &p = this->places[std::max(this->target_, 0)];
-        if (!is_loader || this->target_ < 0 || Bytes(request.begin() + 2, request.end()) != this->wish_ ||
+        this->finishes++;
+        Place &p = this->place;
+        if (!is_loader || !this->is_open_ || Bytes(request.begin() + 2, request.end()) != this->wish_ ||
             packet_crc(p.flash, word(request, 2)) != word(request, 6)) {
           result = 2;
           break;
@@ -224,22 +184,18 @@ class Display {
           p.length = word(request, 2);
           p.crc = word(request, 6);
           p.version = request[10] << 16 | request[11] << 8 | request[12];
-          p.number = ++this->numbers_;
-          p.starts = 3;
-          p.is_confirmed = false;
           p.has_seal = true;
         }
         break;
       }
       case 6:
-        result = !is_loader ? 0 : is_looking ? 1 : this->next() < 0 ? 2 : 0;
+        result = is_loader && !this->place.can_start() ? 2 : 0;
         starts = is_loader && result == 0;
         break;
       default:
         CHECK(false);
     }
-    const int shown = is_looking ? -1 : is_loader ? this->next() : this->running;
-    const uint32_t version = shown < 0 ? 0 : this->places[shown].version;
+    const uint32_t version = is_loader && !this->place.can_start() ? 0 : this->place.version;
     const Bytes answer{0xF5,
                        static_cast<uint8_t>(command | 0x80),
                        result,
@@ -248,8 +204,8 @@ class Display {
                        static_cast<uint8_t>(version >> 16),
                        static_cast<uint8_t>(version >> 8),
                        static_cast<uint8_t>(version),
-                       is_looking ? uint8_t{0} : this->places[0].state(),
-                       is_looking ? uint8_t{0} : this->places[1].state(),
+                       static_cast<uint8_t>(this->place.can_start() ? 2 : 0),
+                       0,
                        static_cast<uint8_t>(progress),
                        static_cast<uint8_t>(progress >> 8)};
     if (restarts) {
@@ -263,38 +219,20 @@ class Display {
 
  protected:
   void boot_(uint32_t now) {
-    const int place = this->next();
-    this->target_ = -1;
-    if (place < 0) {
+    this->is_open_ = false;
+    if (!this->place.can_start()) {
       // It stays.
       this->is_held = true;
       this->last_request = now;
       return;
     }
-    if (!this->places[place].is_confirmed)
-      this->places[place].starts--;
-    this->running = place;
     this->mode = Mode::BOOTING;
     this->since = now;
   }
-  int choose_() const {
-    for (int i = 0; i < 2; i++) {
-      if (!this->places[i].can_start())
-        return i;
-    }
-    for (int i = 0; i < 2; i++) {
-      if (!this->places[i].is_confirmed)
-        return i;
-    }
-    return this->places[0].number < this->places[1].number ? 0 : 1;
-  }
-
-  uint32_t numbers_{0};
-  int target_{-1};
+  bool is_open_{false};  // an update has begun
   Bytes wish_;
-  size_t sectors_{0}, left_{0};
+  size_t left_{0};
   uint32_t erased_{0};
-  uint32_t check_since_{0};
   bool is_deaf_{false};
 };
 
@@ -430,35 +368,38 @@ static Bytes file_of(size_t length, uint8_t patch = 3) {
 static const uint32_t OLD = 0x010000;
 static const uint32_t NEW = 0x010203;
 
+// Whether the display waits for a firmware.
+static bool waits(const Bench &bench) {
+  return bench.display.mode == Display::Mode::LOADER && !bench.display.place.can_start();
+}
+
 // A display with a firmware that works.
 static void fit(Bench &bench) {
-  bench.display.install_old(0, OLD);
+  bench.display.install_old(OLD);
   bench.display.reset(bench.now);
   bench.run(2000);
   CHECK(bench.display.mode == Display::Mode::FIRMWARE);
 }
 static bool runs(const Bench &bench, uint32_t version) {
-  const Display &display = bench.display;
-  return display.mode == Display::Mode::FIRMWARE && display.places[display.running].version == version;
+  return bench.display.mode == Display::Mode::FIRMWARE && bench.display.place.version == version;
 }
 
 static void test_usual() {
   scenario = "usual";
   Bench bench;
   fit(bench);
-  const Bytes file = file_of(50000);
+  const Bytes file = file_of(50080);
   CHECK(bench.install(file) == State::DONE);
-  CHECK(runs(bench, NEW) && bench.display.places[bench.display.running].is_confirmed);
+  CHECK(runs(bench, NEW));
   CHECK(bench.restart_requests == 1);
-  CHECK(bench.display.places[0].state() == 2);  // the old one stays
   CHECK(bench.display.writes == 313 && bench.display.begins == 1 && bench.display.finishes == 1);
   bench.installer.end(bench.now);
   bench.run(40000);
   CHECK(bench.installer.version() == "1.2.3" && runs(bench, NEW));
 
-  // Again, over the older place.
-  CHECK(bench.install(file_of(0xC0000, 4)) == State::DONE);
-  CHECK(runs(bench, 0x010204) && bench.display.places[1].state() == 2);
+  // Again, with the longest one.
+  CHECK(bench.install(file_of(ROOM, 4)) == State::DONE);
+  CHECK(runs(bench, 0x010204));
 }
 
 static void test_one_block_per_loop() {
@@ -473,7 +414,7 @@ static void test_one_block_per_loop() {
     if (bench.display.writes == 310 && last == 0)
       last = bench.loops;
   };
-  CHECK(bench.install(file_of(50000)) == State::DONE);
+  CHECK(bench.install(file_of(50080)) == State::DONE);
   CHECK(last - first <= 301);
 }
 
@@ -497,7 +438,7 @@ static void test_bad_line() {
 static void test_absent() {
   scenario = "absent";
   Bench bench;
-  CHECK(bench.install(file_of(5000)) == State::ABSENT);
+  CHECK(bench.install(file_of(5008)) == State::ABSENT);
   CHECK(bench.passed() < 20000);
 }
 
@@ -507,7 +448,7 @@ static void test_not_in_standby() {
     Bench bench;
     fit(bench);
     bench.is_standby = false;
-    CHECK(bench.install(file_of(5000)) == State::FORBIDDEN);
+    CHECK(bench.install(file_of(5008)) == State::FORBIDDEN);
     CHECK(bench.restart_requests == 0 && runs(bench, OLD));
   }
   {
@@ -516,7 +457,7 @@ static void test_not_in_standby() {
     fit(bench);
     bench.display.refused_restarts = 1000;
     bench.step = [&](uint32_t passed) { bench.is_standby = passed < 2000; };
-    CHECK(bench.install(file_of(5000)) == State::FORBIDDEN);
+    CHECK(bench.install(file_of(5008)) == State::FORBIDDEN);
     CHECK(bench.restart_requests > 0 && runs(bench, OLD));
   }
   {
@@ -524,7 +465,7 @@ static void test_not_in_standby() {
     Bench bench;
     bench.display.reset(bench.now);
     bench.is_standby = false;
-    CHECK(bench.install(file_of(5000)) == State::DONE);
+    CHECK(bench.install(file_of(5008)) == State::DONE);
   }
 }
 
@@ -535,13 +476,13 @@ static void test_restart() {
     fit(bench);
     bench.display.refused_restarts = 5;
     bench.display.missed_windows = 2;
-    CHECK(bench.install(file_of(5000)) == State::DONE);
+    CHECK(bench.install(file_of(5008)) == State::DONE);
   }
   {
     Bench bench;
     fit(bench);
     bench.display.missed_windows = 100;
-    CHECK(bench.install(file_of(5000)) == State::STUCK);
+    CHECK(bench.install(file_of(5008)) == State::STUCK);
     bench.run(1000);
     CHECK(runs(bench, OLD));
   }
@@ -559,7 +500,7 @@ static void test_display_restarts() {
         bench.display.reset(bench.now);
       }
     };
-    CHECK(bench.install(file_of(50000)) == State::DONE);
+    CHECK(bench.install(file_of(50080)) == State::DONE);
     CHECK(is_done && runs(bench, NEW));
   }
   {
@@ -576,27 +517,28 @@ static void test_display_restarts() {
         bench.display.reset(bench.now);
       }
     };
-    CHECK(bench.install(file_of(50000)) == State::DONE);
+    CHECK(bench.install(file_of(50080)) == State::DONE);
   }
   {
     scenario = "the display restarts again and again";
     Bench bench;
     fit(bench);
     bench.step = [&](uint32_t passed) {
-      if (passed % 3000 == 2999)
+      if (passed % 1500 == 1499)
         bench.display.reset(bench.now);
     };
-    const State state = bench.install(file_of(200000));
+    const State state = bench.install(file_of(90000));
     CHECK(state == State::FAILED || state == State::STUCK);
     bench.step = nullptr;
     bench.run(15000);
-    CHECK(runs(bench, OLD));
+    CHECK(waits(bench));
+    CHECK(bench.install(file_of(90000)) == State::DONE);
   }
 }
 
 static void test_esp_restarts() {
   scenario = "the ESP restarts";
-  const Bytes file = file_of(50000);
+  const Bytes file = file_of(50080);
   for (const int writes : {0, 1, 200, 313}) {
     Bench bench;
     fit(bench);
@@ -617,16 +559,16 @@ static void test_flash() {
     Bench bench;
     fit(bench);
     bench.display.broken_writes = 2;
-    CHECK(bench.install(file_of(5000)) == State::DONE);
+    CHECK(bench.install(file_of(5008)) == State::DONE);
   }
   {
     Bench bench;
     fit(bench);
     bench.display.broken_writes = 1000;
-    CHECK(bench.install(file_of(5000)) == State::FAILED);
+    CHECK(bench.install(file_of(5008)) == State::FAILED);
     bench.installer.end(bench.now);
     bench.run(15000);
-    CHECK(runs(bench, OLD) && bench.installer.version() == "1.0.0");
+    CHECK(waits(bench) && bench.installer.is_empty());
   }
 }
 
@@ -641,21 +583,32 @@ static void test_slow_erase() {
     is_rising &= bench.installer.progress() >= before;
     before = bench.installer.progress();
   };
-  CHECK(bench.install(file_of(0xC0000)) == State::DONE);
+  CHECK(bench.install(file_of(ROOM)) == State::DONE);
   CHECK(is_rising);
 }
 
 static void test_bad_firmware() {
   scenario = "the new firmware crashes";
-  for (const uint32_t crash_ms : {0u, 3000u}) {
+  for (const uint32_t crash_ms : {0u, 3000u, 9000u}) {
     Bench bench;
     fit(bench);
     bench.display.dead_version = NEW;
     bench.display.crash_ms = crash_ms;
-    CHECK(bench.install(file_of(5000)) == State::REJECTED);
+    CHECK(bench.install(file_of(5008)) == State::REJECTED);
     bench.installer.end(bench.now);
     bench.run(60000);
-    CHECK(runs(bench, OLD));
+    CHECK(bench.display.place.can_start());
+    CHECK(bench.install(file_of(5008, 4)) == State::DONE);
+  }
+  scenario = "the old firmware crashes";
+  for (const uint32_t crash_ms : {0u, 700u, 3000u}) {
+    Bench bench;
+    bench.display.install_old(OLD);
+    bench.display.dead_version = OLD;
+    bench.display.crash_ms = crash_ms;
+    bench.display.reset(bench.now);
+    bench.run(20000);
+    CHECK(bench.install(file_of(5008)) == State::DONE);
   }
 }
 
@@ -664,7 +617,7 @@ static void test_foreign() {
   Bench bench;
   fit(bench);
   bench.display.messages = 2;
-  CHECK(bench.install(file_of(5000)) == State::FOREIGN);
+  CHECK(bench.install(file_of(5008)) == State::FOREIGN);
   CHECK(bench.restart_requests == 0);
 }
 
@@ -679,21 +632,13 @@ static void test_watch() {
     bench.run(60000);
     CHECK(bench.requests - before <= 3 && bench.display.restarts == 1);
 
-    // Its question in the first 300 ms after a start must not keep the loader.
+    // Its question in the first 500 ms after a start must not keep the loader.
     for (uint32_t wait = 29000; wait < 31000; wait += 50) {
       bench.run(wait);
       bench.display.reset(bench.now);
       bench.run(2000);
       CHECK(runs(bench, OLD));
     }
-    // A loader that still reads its flash is not empty.
-    bool was_empty = false;
-    bench.step = [&](uint32_t) { was_empty |= bench.installer.is_empty(); };
-    for (int i = 0; i < 100; i++) {
-      bench.run(29990 + i * 7 % 300);
-      bench.display.reset(bench.now);
-    }
-    CHECK(!was_empty);
   }
   {
     Bench bench;

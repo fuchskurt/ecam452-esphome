@@ -1043,7 +1043,7 @@ void ECAM452::end_display_() {
       error = "the loader of the display does not take the firmware";
       break;
     case DisplayInstaller::State::REJECTED:
-      error = "the new firmware of the display does not start";
+      error = "the new firmware of the display does not run";
       break;
     case DisplayInstaller::State::FOREIGN:
       error = "this component does not know the loader of the display";

@@ -38,14 +38,14 @@ struct DisplayAnswer {
   static constexpr uint8_t ANSWER_BIT = 0x80;
   static constexpr size_t LENGTH = 12;
   enum class Result : uint8_t { DONE = 0, BUSY = 1, INVALID = 2, FLASH = 3 };
-  enum class Place : uint8_t { EMPTY = 0, UNCONFIRMED = 1, CONFIRMED = 2, EXHAUSTED = 3 };
+  enum class Place : uint8_t { EMPTY = 0, WHOLE = 2 };
 
   uint8_t command{0};
   Result result{Result::DONE};
   uint8_t messages{0};  // version of the messages
   bool is_firmware{false};
   uint32_t version{0};  // major, minor and patch from the third byte downwards
-  Place places[2]{Place::EMPTY, Place::EMPTY};
+  Place place{Place::EMPTY};
   uint16_t erased{0};  // in 1/1000
 
   // False for a content that is no answer.
@@ -57,24 +57,15 @@ struct DisplayAnswer {
     out.messages = data[3];
     out.is_firmware = data[4] != 0;
     out.version = version_of(data + 5);
-    out.places[0] = static_cast<Place>(data[8]);
-    out.places[1] = static_cast<Place>(data[9]);
+    out.place = static_cast<Place>(data[8]);  // the byte behind it is reserved
     out.erased = static_cast<uint16_t>(data[10] | data[11] << 8);
     return true;
   }
   static uint32_t version_of(const uint8_t *bytes) {
     return static_cast<uint32_t>(bytes[0]) << 16 | static_cast<uint32_t>(bytes[1]) << 8 | bytes[2];
   }
-  // Whether one of the places can start.
-  bool can_start() const {
-    return std::any_of(this->places, this->places + 2,
-                       [](Place place) { return place == Place::UNCONFIRMED || place == Place::CONFIRMED; });
-  }
-  // Whether a firmware has not confirmed its place yet. Its last start has the place of one that is exhausted.
-  bool has_unproven() const {
-    return std::any_of(this->places, this->places + 2,
-                       [](Place place) { return place == Place::UNCONFIRMED || place == Place::EXHAUSTED; });
-  }
+  // Whether the display has a whole firmware.
+  bool can_start() const { return this->place == Place::WHOLE; }
 };
 
 // Talks to the display board, one request after the other. It watches the display, and installs a firmware.
@@ -89,7 +80,7 @@ class DisplayInstaller {
     WRITING,
     FINISHING,
     STARTING,
-    CHECKING,  // whether the new firmware runs
+    CHECKING,  // whether the new firmware runs for some time
     DONE,
     ABSENT,     // the display does not answer
     FORBIDDEN,  // the firmware runs, and must not restart now
@@ -142,7 +133,7 @@ class DisplayInstaller {
   // What the last answers tell.
   Program program() const { return this->program_; }
   uint8_t messages() const { return this->last_.messages; }
-  // Whether the loader has no firmware that can start. It knows that only once it has read its flash.
+  // Whether the loader has no whole firmware.
   bool is_empty() const {
     return this->program_ == Program::LOADER && this->last_.command == HOLD && this->last_.result == Result::DONE &&
            !this->last_.can_start();
@@ -253,25 +244,25 @@ class DisplayInstaller {
   static constexpr uint8_t RESTARTS = 4;
   // How often an installation goes back because the display has restarted or has an error.
   static constexpr uint8_t LOSSES = 3;
-  // A firmware has three starts until it has to work.
+  // How often a new firmware may start until it has to run.
   static constexpr uint8_t STARTS = 4;
 
   // The power board tells after 1 s that there is no answer.
   static constexpr uint32_t ANSWER_MS = 1300;
   static constexpr uint32_t BUSY_MS = 20;
   static constexpr uint32_t REFUSED_MS = 250;
-  // While the loader erases, reads or checks its flash.
+  // While the loader erases its flash.
   static constexpr uint32_t WORK_MS = 50;
-  // The loader tries a flash without an answer again after 1 s.
-  static constexpr uint32_t FLASH_MS = 1500;
+  // Before an update begins anew after an error of the flash.
+  static constexpr uint32_t FLASH_MS = 250;
   static constexpr uint32_t SILENCE_MS = 15000;
   // Until the loader answers after a restart of the firmware.
   static constexpr uint32_t RESTART_MS = 5000;
-  // Until the loader has copied a firmware, which starts then.
-  static constexpr uint32_t BOOT_MS = 2000;
+  // Until a firmware answers after its start.
+  static constexpr uint32_t BOOT_MS = 1500;
   static constexpr uint32_t CHECK_MS = 1000;
-  // A firmware confirms its place after 10 s.
-  static constexpr uint32_t CONFIRM_MS = 15000;
+  // So long the new firmware has to run.
+  static constexpr uint32_t PROOF_MS = 10000;
   static constexpr uint32_t WARM_UP_MS = 2000;
   static constexpr uint32_t WATCH_MS = 30000;
   static constexpr uint32_t LOOK_MS = 4000;
@@ -285,7 +276,7 @@ class DisplayInstaller {
       case State::RESTARTING:
         return 10000;
       case State::ERASING:
-        return 240000;
+        return 60000;
       case State::WRITING:  // one block
         return 8000;
       case State::FINISHING:
@@ -405,10 +396,7 @@ class DisplayInstaller {
   }
 
   void check_(const DisplayAnswer &answer, uint32_t now) {
-    if (!answer.is_firmware && answer.result != Result::DONE) {
-      // The loader reads its flash.
-      this->pause_(now, WORK_MS);
-    } else if (!answer.is_firmware) {
+    if (!answer.is_firmware) {
       // The start was lost, or the new firmware has restarted the chip.
       if (this->starts_ == 0 || !answer.can_start()) {
         this->state_ = State::REJECTED;
@@ -417,7 +405,7 @@ class DisplayInstaller {
       }
     } else if (answer.version != DisplayAnswer::version_of(this->file_ + 4)) {
       this->state_ = State::REJECTED;
-    } else if (!answer.has_unproven() || (this->is_seen_ && now - this->seen_ >= CONFIRM_MS)) {
+    } else if (this->is_seen_ && now - this->seen_ >= PROOF_MS) {
       this->state_ = State::DONE;
     } else {
       if (!this->is_seen_) {
