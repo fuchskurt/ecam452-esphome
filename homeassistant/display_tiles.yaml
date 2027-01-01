@@ -51,6 +51,64 @@ blueprint:
           multiple: true
           filter:
             - domain: [light, switch, cover, scene, script]
+    second_page:
+      name: Second page
+      description: Reached with a swipe to the left. A page without tiles is left out.
+      collapsed: true
+      input:
+        tile_7:
+          name: Tile 7
+          default: ""
+          selector: *tile
+        tile_8:
+          name: Tile 8
+          default: ""
+          selector: *tile
+        tile_9:
+          name: Tile 9
+          default: ""
+          selector: *tile
+        tile_10:
+          name: Tile 10
+          default: ""
+          selector: *tile
+        tile_11:
+          name: Tile 11
+          default: ""
+          selector: *tile
+        tile_12:
+          name: Tile 12
+          default: ""
+          selector: *tile
+    third_page:
+      name: Third page
+      description: Reached with a swipe to the left. A page without tiles is left out.
+      collapsed: true
+      input:
+        tile_13:
+          name: Tile 13
+          default: ""
+          selector: *tile
+        tile_14:
+          name: Tile 14
+          default: ""
+          selector: *tile
+        tile_15:
+          name: Tile 15
+          default: ""
+          selector: *tile
+        tile_16:
+          name: Tile 16
+          default: ""
+          selector: *tile
+        tile_17:
+          name: Tile 17
+          default: ""
+          selector: *tile
+        tile_18:
+          name: Tile 18
+          default: ""
+          selector: *tile
 
 mode: restart
 
@@ -71,6 +129,18 @@ variables:
     - !input tile_4
     - !input tile_5
     - !input tile_6
+    - !input tile_7
+    - !input tile_8
+    - !input tile_9
+    - !input tile_10
+    - !input tile_11
+    - !input tile_12
+    - !input tile_13
+    - !input tile_14
+    - !input tile_15
+    - !input tile_16
+    - !input tile_17
+    - !input tile_18
 
 actions:
   - repeat:

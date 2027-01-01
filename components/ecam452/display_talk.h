@@ -83,7 +83,8 @@ struct Glance {
 
 class DisplayTalk {
  public:
-  static constexpr uint8_t TILES = 6;
+  // Three pages. A display with fewer places refuses the last ones, which does no harm.
+  static constexpr uint8_t TILES = 18;
   static constexpr uint8_t MARK = 0xF6;
   static constexpr uint8_t VERSION = 1;
   // Time of an unknown clock.

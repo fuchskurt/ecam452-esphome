@@ -20,8 +20,8 @@ TYPES = {
 }
 # A name has at most 16 bytes, so one with umlauts is shorter.
 NAME_LENGTH = 16
-# Entities of Home Assistant on the display, such as "light.kitchen". The display has places for six tiles.
-TILES = tuple(f"tile_{place}" for place in range(1, 7))
+# Entities of Home Assistant on the display, such as "light.kitchen". The display has three pages with six tiles each.
+TILES = tuple(f"tile_{place}" for place in range(1, 19))
 ENTITY_LENGTH = 64
 
 

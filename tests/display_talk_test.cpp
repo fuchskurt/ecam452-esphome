@@ -120,6 +120,7 @@ class Display {
   int lost{0};        // answers
   int damaged{0};     // parts
   bool is_old{false};  // it does not know these messages
+  uint8_t places{DisplayTalk::TILES};
   bool is_flash_broken{false};
   bool has_renewed{false};
 
@@ -159,6 +160,8 @@ class Display {
         return 0;
       case 2:
         CHECK(request.size() == 3 || request.size() >= 9);
+        if (request[2] >= this->places)
+          return 2;
         return 0;
       case 3:
         CHECK(request.size() == 34);
@@ -298,6 +301,8 @@ static void test_talk() {
   Bytes own{0xF6, 2, 5};
   own.insert(own.end(), tile.begin(), tile.end());
   CHECK(bench.step() == own);
+  for (uint8_t place = 6; place < DisplayTalk::TILES; place++)
+    CHECK(bench.step() == Bytes({0xF6, 2, place}));
   // Then only looks, each 2 s, and more often while the tiles are shown.
   bench.display.requests.clear();
   bench.run(10000);
@@ -317,6 +322,44 @@ static void test_talk() {
   bench.display.flags = 7;
   bench.run(1000);
   CHECK(bench.talk.glance().pictures == 0x010203 && bench.talk.glance().needs_plug);
+}
+
+// A display with six places refuses the others, and each is told only once.
+static void test_fewer_places() {
+  scenario = "fewer places";
+  Bench bench;
+  bench.display.places = 6;
+  const Bytes tile = tile_content({"light.kitchen", false}, {"on", "K\u00fcche", "", "", "", false}, false);
+  for (uint8_t place = 0; place < DisplayTalk::TILES; place++)
+    bench.talk.set_tile(place, tile);
+  bench.run(10000);
+  CHECK(bench.count(2) == DisplayTalk::TILES && bench.talk.is_present() && bench.talk.is_told());
+  CHECK(bench.display.requests.size() == bench.count(1) + bench.count(2) + bench.count(3));
+  bench.display.press = 2;
+  bench.display.tile = 5;
+  bench.run(3000);
+  CHECK(bench.presses == Bytes{5});
+}
+
+// All places come soon, also while the display is looked at, and the last one can be pressed.
+static void test_all_places() {
+  scenario = "all places";
+  Bench bench;
+  bench.display.flags = 1;
+  const Bytes tile = tile_content({"light.kitchen", false}, {"on", "K\u00fcche", "", "", "", false}, false);
+  for (uint8_t place = 0; place < DisplayTalk::TILES; place++)
+    bench.talk.set_tile(place, tile);
+  // A look, the news and the tiles, with 10 ms for each message here.
+  bench.run(250);
+  CHECK(bench.count(2) == DisplayTalk::TILES);
+  bench.display.press = 2;
+  bench.display.tile = DisplayTalk::TILES - 1;
+  bench.run(1000);
+  CHECK(bench.presses == Bytes{DisplayTalk::TILES - 1});
+  bench.display.press = 3;
+  bench.display.tile = DisplayTalk::TILES;
+  bench.run(1000);
+  CHECK(bench.presses.size() == 1);
 }
 
 static void test_presses() {
@@ -611,6 +654,8 @@ static void test_versions() {
 
 int main() {
   test_talk();
+  test_fewer_places();
+  test_all_places();
   test_presses();
   test_silence();
   test_pictures();
