@@ -44,6 +44,7 @@ struct TileState {
   std::string device_class;
   std::string icon;
   bool is_old{true};  // the state is not the newest one
+  std::string temperature{};  // only of the weather
 };
 
 // Whether the state of an entity tells that it has none now.

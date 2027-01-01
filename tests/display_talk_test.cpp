@@ -610,6 +610,12 @@ static void test_tiles() {
   const TileState outside{"4.5", "Outside", "\u00b0C", "temperature", "", false};
   const Bytes shown = tile_content({"sensor.outside", true}, outside, false);
   CHECK(shown[0] == 0 && shown[1] == 0 && shown[2] == 4 && tile_action({"sensor.outside", true}, outside) == nullptr);
+  // The weather has its temperature above its condition, or else its name.
+  TileState weather{"partlycloudy", "Home", "\u00b0C", "", "", false, "4.5"};
+  CHECK(tile_content({"weather.home", false}, weather, false) ==
+        Bytes({0, 0, 15, 13, 'S', 'o', 'n', 'n', 'e', ',', ' ', 'W', 'o', 'l', 'k', 'e', 'n', 3, '4', ',', '5', 3, 0xC2, 0xB0, 'C'}));
+  weather = {"rainy", "Home", "", "", "", false, ""};
+  CHECK(tile_content({"weather.home", false}, weather, true) == Bytes({0, 0, 17, 4, 'H', 'o', 'm', 'e', 4, 'R', 'a', 'i', 'n', 0}));
   // An icon of the user goes first.
   CHECK(tile_content({"sensor.x", false}, {"23", "", "min", "duration", "mdi:washing-machine", false}, false)[2] == 6);
   CHECK(tile_content({"sensor.x", false}, {"2", "", "W", "power", "mdi:lightning-bolt", false}, false)[2] == 10);

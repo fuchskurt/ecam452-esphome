@@ -183,11 +183,12 @@ Without writing names, the blueprint [display_tiles.yaml](homeassistant/display_
    `https://github.com/fuchskurt/ecam452-esphome/blob/main/homeassistant/display_tiles.yaml`.
 2. Create an automation from it, choose the machine and the entities, and save. Each time it is saved the choice goes to the machine.
 
-- A touch switches `light`, `switch`, `cover`, `scene` and `script`. `sensor` and `binary_sensor` are only shown. Locks, alarm systems and all others
+- A touch switches `light`, `switch`, `cover`, `scene` and `script`. `sensor`, `binary_sensor` and `weather` are only shown, the weather with
+  its temperature, its condition in words and a symbol for it. Locks, alarm systems and all others
   are refused.
 - A question mark behind the name, such as `switch.boiler?`, lets the display ask before it switches. It always asks for a `cover` that is a
   door, a garage or a gate.
-- Name and unit are those of Home Assistant. The symbol follows its icon, for example `mdi:washing-machine`, then the device class.
+- Name and unit are those of Home Assistant, except for the weather. The symbol follows its icon, for example `mdi:washing-machine`, then the device class.
 - A window or a door is open or closed, and other binary sensors have words that fit to their device class. Numbers get at most two decimals
   below 10 and one above, with the sign of the language of the display.
 - Names have room for 24 bytes, values for 16 and units for 8.

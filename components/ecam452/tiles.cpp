@@ -45,6 +45,13 @@ enum class Symbol : uint8_t {
   PERSON = 11,
   MOTION = 12,
   OTHER = 13,
+  SUN = 14,
+  PARTLY = 15,
+  CLOUD = 16,
+  RAIN = 17,
+  SNOW = 18,
+  FOG = 19,
+  STORM = 20,
 };
 
 struct SymbolName {
@@ -90,7 +97,42 @@ static constexpr SymbolName DOMAINS[] = {
     {"script", Symbol::SCENE}, {"cover", Symbol::BLIND},
 };
 
+// Conditions of a weather entity with their words.
+struct Weather {
+  const char *state;
+  Symbol symbol;
+  const char *words[2];  // German and English
+};
+static constexpr Weather WEATHER[] = {
+    {"clear-night", Symbol::SCENE, {"Klare Nacht", "Clear night"}},
+    {"cloudy", Symbol::CLOUD, {"Wolken", "Clouds"}},
+    {"fog", Symbol::FOG, {"Nebel", "Fog"}},
+    {"hail", Symbol::SNOW, {"Hagel", "Hail"}},
+    {"lightning", Symbol::STORM, {"Gewitter", "Thunder"}},
+    {"lightning-rainy", Symbol::STORM, {"Gewitter", "Thunder"}},
+    {"partlycloudy", Symbol::PARTLY, {"Sonne, Wolken", "Sun, clouds"}},
+    {"pouring", Symbol::RAIN, {"Starkregen", "Heavy rain"}},
+    {"rainy", Symbol::RAIN, {"Regen", "Rain"}},
+    {"snowy", Symbol::SNOW, {"Schnee", "Snow"}},
+    {"snowy-rainy", Symbol::SNOW, {"Schneeregen", "Sleet"}},
+    {"sunny", Symbol::SUN, {"Sonne", "Sun"}},
+    {"windy", Symbol::FOG, {"Wind", "Wind"}},
+    {"windy-variant", Symbol::FOG, {"Wind", "Wind"}},
+};
+
+static const Weather *weather_of(const TileChoice &choice, const TileState &state) {
+  if (choice.domain() != "weather")
+    return nullptr;
+  for (const Weather &each : WEATHER) {
+    if (state.state == each.state)
+      return &each;
+  }
+  return nullptr;
+}
+
 static Symbol symbol_of(const TileChoice &choice, const TileState &state) {
+  if (const Weather *weather = weather_of(choice, state))
+    return weather->symbol;
   for (const SymbolName &each : ICONS) {
     if (state.icon.find(each.name) != std::string::npos)
       return each.symbol;
@@ -128,10 +170,11 @@ const char *TileChoice::parse(const std::string &text, TileChoice &out) {
                         });
   if (!is_valid)
     return "it is not the name of an entity such as light.kitchen";
-  static const char *const KNOWN[] = {"switch", "light", "scene", "script", "cover", "sensor", "binary_sensor"};
+  static const char *const KNOWN[] = {"switch", "light", "scene", "script", "cover", "sensor", "binary_sensor",
+                                      "weather"};
   const std::string domain = choice.domain();
   if (std::none_of(std::begin(KNOWN), std::end(KNOWN), [&domain](const char *each) { return domain == each; }))
-    return "only switch, light, scene, script, cover, sensor and binary_sensor can be a tile";
+    return "only switch, light, scene, script, cover, sensor, binary_sensor and weather can be a tile";
   out = choice;
   return nullptr;
 }
@@ -219,6 +262,10 @@ static std::string value_of(const TileChoice &choice, const TileState &state, bo
   }
   if (domain == "sensor")
     return number_of(state.state, is_english);
+  if (domain == "weather" && !state.temperature.empty())
+    return number_of(state.temperature, is_english);
+  if (const Weather *weather = weather_of(choice, state))
+    return weather->words[is_english ? 1 : 0];
   if (domain == "binary_sensor" && (state.state == "on" || state.state == "off")) {
     for (const StateWords &each : STATES) {
       if (state.device_class == each.device_class)
@@ -253,7 +300,10 @@ std::vector<uint8_t> tile_content(const TileChoice &choice, const TileState &sta
     out.push_back(static_cast<uint8_t>(own.size()));
     out.insert(out.end(), own.begin(), own.end());
   };
-  add(state.name.empty() ? choice.entity.substr(choice.entity.find('.') + 1) : state.name, NAME_MAX_BYTES);
+  // Below the temperature is what the weather is like.
+  const Weather *weather = state.temperature.empty() ? nullptr : weather_of(choice, state);
+  const std::string name = state.name.empty() ? choice.entity.substr(choice.entity.find('.') + 1) : state.name;
+  add(weather != nullptr ? weather->words[is_english ? 1 : 0] : name, NAME_MAX_BYTES);
   add(value_of(choice, state, is_english), VALUE_MAX_BYTES);
   add(state.unit, UNIT_MAX_BYTES);
   return out;
