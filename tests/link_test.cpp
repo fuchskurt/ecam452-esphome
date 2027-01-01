@@ -33,7 +33,7 @@ static const char *scenario = "";
 class Board {
  public:
   uint32_t baud{Link::FAST_BAUD};
-  uint8_t version{3};
+  uint8_t version{PROTOCOL_VERSION};
   bool is_on{true};
   bool is_loader{false};  // without a firmware
   bool is_dumb{false};    // it answers no Hello

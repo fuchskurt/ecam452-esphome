@@ -24,7 +24,7 @@ The firmware has 2000000 baud, 8N1. The loader of the power board and a firmware
 - **Search:** after the start, and after 5 s without a packet, a Hello goes out at both rates in turn, 60 ms each, 2000000 baud first. Every 7 s the
   loader is asked instead at 500000 baud, as one without a firmware answers only its own packets, and only after a pause of 30 ms. The first
   packet that is understood gets a Hello at once, because the loader of the display board listens only for 500 ms after the start.
-- **Versions:** the answer to Hello has the same layout in all versions. This component has version 3 of the messages. A firmware with another one
+- **Versions:** the answer to Hello has the same layout in all versions. This component has version 1 of the messages. A firmware with another one
   gets only Hello, Restart and the updates of the display board.
 - **Requests:** one goes after the other. Without an answer for 200 ms it is repeated with the same tag, at most five times. The power board does
   it once for its tag, so a repeated Brew makes one drink.
@@ -41,7 +41,7 @@ An answer has the tag of its request and the kind plus `80`. Its first byte is t
 
 | kind | request | content                                                                        | answer                                   |
 | ---- | ------- | ------------------------------------------------------------------------------ | ---------------------------------------- |
-| `01` | Hello   |                                                                                | `[version 3][firmware 3][cause of the reset]` |
+| `01` | Hello   |                                                                                | `[version 1][firmware 3][cause of the reset]` |
 | `02` | Restart | `b0 07`                                                                        | `[outcome]`, then the loader runs        |
 | `03` | Run     | `6a` on, `6b` off, `6d` rinse, `6e` cleaning of the milk, `6f` descaling, `71` new filter, `74` emptying, `79` removal of the brew unit | `[outcome]` |
 | `04` | Act     | 1 confirm, 2 more, 3 stop                                                      | `[outcome]`                              |

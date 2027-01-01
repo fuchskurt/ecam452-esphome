@@ -45,7 +45,7 @@ static constexpr uint8_t ANSWER = 0x80;
 static constexpr uint8_t KIND_STATE = 0x40;
 static constexpr uint8_t KIND_VALUES = 0x42;
 // Version of these messages. Another one only has HELLO, RESTART and DISPLAY in common.
-static constexpr uint8_t PROTOCOL_VERSION = 3;
+static constexpr uint8_t PROTOCOL_VERSION = 1;
 
 enum class Outcome : uint8_t {
   DONE = 0,
