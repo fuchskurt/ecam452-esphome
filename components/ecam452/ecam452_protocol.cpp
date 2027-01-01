@@ -42,7 +42,6 @@ bool parse_state(const std::vector<uint8_t> &content, MachineState &out) {
   out.grinder = d[10] & 0x10;
   out.valve_boiler = d[10] & 0x40;
   out.valve_outlet = d[10] & 0x80;
-  out.is_supplied = d[11] & 0x80;
   out.digest = le32(d + 12);
   out.heater_level = d[16];
   out.frequency = d[17];

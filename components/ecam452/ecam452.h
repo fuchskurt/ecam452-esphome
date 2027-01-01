@@ -232,6 +232,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   bool is_silent() const { return this->is_silent_; }
   // Whether an installation waits since before the start of this ESP32.
   bool is_install_waiting() const { return this->is_install_waiting_ && !this->is_installing(); }
+  // Forget it, for an ESP32 without a firmware for the power board.
+  void forget_install() { this->remember_install_(false); }
   // Version, empty while it is not known.
   const std::string &get_firmware() const { return this->firmware_; }
 
@@ -245,7 +247,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   bool is_display_waiting() const;
   // Whether the display has no firmware and its loader can take one now.
   bool is_display_empty() const { return this->display_.is_empty() && !this->is_installing(); }
-  // Whether the display has power but does not answer.
+  // Whether the display does not answer.
   bool is_display_silent() const {
     return this->may_ask_display_() && this->display_.program() == DisplayInstaller::Program::UNKNOWN;
   }
@@ -278,10 +280,10 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // --- Display board ---
   bool may_ask_display_() const;
   // `resumes` is how often it may go on after a restart of this ESP32.
-  bool begin_display_(const uint8_t *file, size_t length, uint8_t resumes);
+  void begin_display_(const uint8_t *file, size_t length);
   void run_display_();
   void end_display_();
-  void remember_display_(uint8_t resumes);
+  void remember_display_();
 
   // --- Installation ---
   enum class Install : uint8_t {
@@ -375,7 +377,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   DisplayInstaller display_;
   HighFrequencyLoopRequester fast_loop_;
   ESPPreferenceObject display_pref_;
-  uint8_t display_resumes_{0};  // how often an installation may still go on after a restart
+  DisplayOrder display_order_;
+  uint8_t display_stored_{0};  // its count in the flash
 };
 
 }  // namespace esphome::ecam452

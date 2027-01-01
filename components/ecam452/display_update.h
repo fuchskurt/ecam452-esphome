@@ -52,7 +52,7 @@ class DisplayUpdate : public update::UpdateEntity, public Component {
   const uint8_t *file_{nullptr};
   const char *version_{""};
   size_t length_{0};
-  uint32_t heard_{0};  // time at which the display has answered, or had no power
+  uint32_t heard_{0};  // time at which the display has answered
   uint8_t repairs_{0};
   bool is_told_{false};  // on_update_available
 };

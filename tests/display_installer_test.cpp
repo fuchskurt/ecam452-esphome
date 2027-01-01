@@ -64,6 +64,7 @@ class Display {
   int missed_windows{0};  // starts in which the loader hears nothing
   uint8_t messages{1};
   int broken_writes{0};   // the flash fails
+  uint32_t mute_version{0};    // this firmware does not answer
   uint32_t dead_version{0};    // this firmware crashes
   uint32_t crash_ms{0};        // so long after its start
   int restarts{0}, begins{0}, writes{0}, finishes{0};
@@ -105,7 +106,7 @@ class Display {
     }
   }
   bool hears() const {
-    return this->mode == Mode::FIRMWARE || (this->mode == Mode::LOADER && !this->is_deaf_);
+    return (this->mode == Mode::FIRMWARE && this->place.version != this->mute_version) || (this->mode == Mode::LOADER && !this->is_deaf_);
   }
   Bytes take(const Bytes &request, uint32_t now) {
     CHECK(request.size() >= 2 && request.size() <= CONTENT_MAX && request[0] == 0xF5);
@@ -116,7 +117,6 @@ class Display {
       this->last_request = now;
     }
     uint8_t result = 0;
-    uint16_t progress = 0;
     bool restarts = false, starts = false;
     switch (command) {
       case 1:
@@ -148,10 +148,8 @@ class Display {
           this->left_ = SECTORS;
           this->erased_ = now;
         }
-        if (this->left_ > 0) {
+        if (this->left_ > 0)
           result = 1;
-          progress = 1000 * (SECTORS - this->left_) / SECTORS;
-        }
         break;
       }
       case 4: {
@@ -206,8 +204,8 @@ class Display {
                        static_cast<uint8_t>(version),
                        static_cast<uint8_t>(this->place.can_start() ? 2 : 0),
                        0,
-                       static_cast<uint8_t>(progress),
-                       static_cast<uint8_t>(progress >> 8)};
+                       0,
+                       0};
     if (restarts) {
       this->was_restarted_by_request = true;
       this->reset(now);
@@ -241,6 +239,7 @@ class Bench {
  public:
   Display display;
   DisplayInstaller installer;
+  DisplayOrder order;
   uint32_t now{0xFFFFF000};  // millis() wraps
   uint32_t begun{0xFFFFF000};
   int loop_ms{1};
@@ -303,10 +302,26 @@ class Bench {
   State install(const Bytes &file, uint32_t limit = 900000) {
     this->begun = this->now;
     this->installer.begin(file.data(), file.size(), this->now);
-    while (this->installer.is_running() && this->passed() < limit)
+    while (this->installer.is_running() && this->passed() < limit) {
       this->run_loop();
+      this->order.follow(this->installer.state());
+    }
     CHECK(!this->was_restart_forbidden);
+    this->order.end(this->installer.state());
     return this->installer.state();
+  }
+  State go_on(const Bytes &file) {
+    CHECK(this->order.is_due(this->is_standby));
+    this->order.resume();
+    return this->install(file);
+  }
+  // The plug is pulled and put in again, which restarts this ESP32, too.
+  void replug() {
+    const uint8_t stored = this->order.resumes();
+    this->order = DisplayOrder();
+    this->order.load(stored);
+    this->installer = DisplayInstaller();
+    this->display.reset(this->now);
   }
 
  protected:
@@ -612,6 +627,82 @@ static void test_bad_firmware() {
   }
 }
 
+static void test_mute_firmware() {
+  const Bytes file = file_of(5008);
+  {
+    scenario = "a firmware without an answer";
+    Bench bench;
+    fit(bench);
+    bench.display.mute_version = OLD;
+    bench.order.begin();
+    CHECK(bench.install(file) == State::ABSENT);
+    CHECK(!bench.order.is_due(true));
+    // The plug is pulled a minute later, and the loader does not hear the first time.
+    bench.installer.end(bench.now);
+    bench.run(45000);
+    CHECK(runs(bench, OLD));
+    bench.display.missed_windows = 1;
+    bench.replug();
+    CHECK(bench.go_on(file) == State::ABSENT);
+    CHECK(runs(bench, OLD));
+    bench.replug();
+    CHECK(bench.go_on(file) == State::DONE);
+    CHECK(runs(bench, NEW) && bench.order.resumes() == 0);
+  }
+  {
+    scenario = "a firmware that does not restart";
+    Bench bench;
+    fit(bench);
+    bench.display.refused_restarts = 1000;
+    bench.order.begin();
+    CHECK(bench.install(file) == State::STUCK);
+    bench.replug();
+    CHECK(bench.go_on(file) == State::DONE);
+  }
+}
+
+static void test_order() {
+  const Bytes file = file_of(50080);
+  {
+    scenario = "an installation waits for the standby";
+    Bench bench;
+    fit(bench);
+    bench.order.load(2);
+    bench.is_standby = false;
+    CHECK(bench.go_on(file) == State::FORBIDDEN);
+    CHECK(runs(bench, OLD) && !bench.order.is_due(false));
+    bench.is_standby = true;
+    CHECK(bench.go_on(file) == State::DONE);
+  }
+  {
+    scenario = "the user begins while the machine is on";
+    Bench bench;
+    fit(bench);
+    bench.is_standby = false;
+    bench.order.begin();
+    CHECK(bench.install(file) == State::FORBIDDEN);
+    CHECK(bench.order.resumes() == 0);
+  }
+  {
+    scenario = "the supply is lost in each installation";
+    Bench bench;
+    fit(bench);
+    bench.order.begin();
+    for (const uint8_t left : {3, 2, 1, 0}) {
+      bench.installer.begin(file.data(), file.size(), bench.now);
+      const int before = bench.display.writes;
+      while (bench.display.writes < before + 10) {
+        bench.run_loop();
+        bench.order.follow(bench.installer.state());
+      }
+      CHECK(bench.order.resumes() == left);
+      bench.replug();
+      CHECK(bench.order.is_due(true) == (left > 0));
+      bench.order.resume();
+    }
+  }
+}
+
 static void test_foreign() {
   scenario = "foreign messages";
   Bench bench;
@@ -671,6 +762,8 @@ int main() {
   test_flash();
   test_slow_erase();
   test_bad_firmware();
+  test_mute_firmware();
+  test_order();
   test_foreign();
   test_watch();
   if (failures != 0) {

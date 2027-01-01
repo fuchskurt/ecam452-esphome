@@ -97,8 +97,8 @@ Home Assistant.
 ### Drinks
 
 Each drink has fixed amounts, those of the factory with its smallest cup, and a dose by its intensity.
-[`drinks.h`](components/ecam452/drinks.h) has the table. Remote control has to be on in the settings of the machine. Cancel Brew stops the
-running drink, also one that was started at the machine.
+[`drinks.h`](components/ecam452/drinks.h) has the table. Remote control has to be on in the settings of the machine: hold the
+key for the favourites at the display for 5 s, until it says that it is allowed. Cancel Brew stops the running drink, also one that was started at the machine.
 
 ### Brew interlocks
 
@@ -116,12 +116,12 @@ the coffee from the grinder is subtracted, as the machine counts it.
 Beans Low turns on below 50 g. Set `bean_capacity` to the grams of a full hopper. When a drink stopped without beans, Beans Left is 0 until the next coffee, which counts
 as a refill.
 
-The display shows a message, too, while the beans are low. It comes back after every drink.
+The ESP32 reports low beans to the power board, which tells the display board. Its present firmware does not show them.
 
 ### Firmware of the power board
 
-The ESP32 contains the firmware of the power board, `components/ecam452/firmware.update`. "Power Board Firmware" offers it when its
-version differs from that in the machine:
+The ESP32 can contain the firmware of the power board, `components/ecam452/firmware.update`. "Power Board Firmware" offers it when its
+version differs from that in the machine. Without the file it only shows the version:
 
 1. Install the new version of this component on the ESP32 as usual.
 2. Turn the machine off and press **Install** at "Power Board Firmware". It takes some seconds. Settings and counters stay.
@@ -146,15 +146,19 @@ update:
     file: display.update
 ```
 
-1. Turn the machine off. The display must have power: if it has none, turn the machine on and off again.
+1. Turn the machine off.
 2. Press **Install** at "Display Firmware". It takes less than a minute, and the display stays dark meanwhile. Only the light of the key hot is
    on. No drink can be started.
 
 The display has room for one firmware of at most 98288 bytes. The installation erases the old one first, so the display stays dark until the
 new one is complete. If the display or the ESP32 restarts meanwhile, the installation begins anew, at most three times. At the end the new
-firmware has to run for 10 s. If it crashes, install another one: the loader of the display takes it between two starts. A display without
-a firmware gets this one by itself, at most three times after each start of the ESP32. Power board and display are installed one after the
-other. The power board has to have the version of the messages that this component knows, so install its firmware first.
+firmware has to run for 10 s. If it crashes, install another one: the loader of the display takes it between two starts.
+
+If Last Request shows `Display update waits: the display does not answer` after 15 s, pull the plug of the machine and put it in again. There is no
+hurry: the ESP32 remembers the installation, and goes on with it as soon as the machine has power. If the same text comes back, repeat it.
+
+A display without a firmware gets this one by itself, at most three times after each start of the ESP32. Power board and display are
+installed one after the other. The power board has to have the version of the messages that this component knows, so install its firmware first.
 
 ### Tests
 

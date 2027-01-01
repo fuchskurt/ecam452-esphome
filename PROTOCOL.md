@@ -45,7 +45,7 @@ The power board sends two messages by itself, with the tag 0:
 This component sends one request after the other and waits for each answer. What the user presses goes first. Requests `07` for the display
 board run beside the others.
 A request is sent up to five times, but a drink only once, because its answer may be what was lost. The power board counts as
-silent after 5 s. An ESP32 that is silent for 120 s is an alarm on the display, until its next packet.
+silent after 5 s. An ESP32 that is silent for 120 s is an alarm in the state, until its next packet.
 
 The loader of the power board has [packets of its own](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/update.md), see
 `components/ecam452/installer.h`. It listens for 500 ms after a restart, and for 4 s after the supply came on.
@@ -203,7 +203,10 @@ messages, and `components/ecam452/display_installer.h` uses them:
   version still answers 10 s after its first answer.
 - Each try of a request has a new tag, and the answers to the last eight tries of the current request count. All requests can be repeated.
 - If the display restarts in the middle, the installation begins anew, at most three times.
+- If the display does not answer for 15 s or does not restart, the installation is stored. `f5 01` then follows after the next start of the ESP32
+  without a wait for the standby, because the loader listens for 500 ms.
 
 The factory firmware of the display had operations of its own for recipes, user profiles, favourites and BeanAdapt. Nothing sends them any more.
 
-While WLAN is disabled in the settings of the machine, the power board drives the EN-Pin (J1A pin 7) high and closes the port.
+While WLAN is disabled in the settings of the machine, the power board drives the EN-Pin (J1A pin 7) high. The port stays open for updates, but
+power and command are refused.

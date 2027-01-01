@@ -46,7 +46,6 @@ struct DisplayAnswer {
   bool is_firmware{false};
   uint32_t version{0};  // major, minor and patch from the third byte downwards
   Place place{Place::EMPTY};
-  uint16_t erased{0};  // in 1/1000
 
   // False for a content that is no answer.
   static bool parse(const uint8_t *data, size_t length, DisplayAnswer &out) {
@@ -57,8 +56,7 @@ struct DisplayAnswer {
     out.messages = data[3];
     out.is_firmware = data[4] != 0;
     out.version = version_of(data + 5);
-    out.place = static_cast<Place>(data[8]);  // the byte behind it is reserved
-    out.erased = static_cast<uint16_t>(data[10] | data[11] << 8);
+    out.place = static_cast<Place>(data[8]);  // the bytes behind it are reserved
     return true;
   }
   static uint32_t version_of(const uint8_t *bytes) {
@@ -93,7 +91,7 @@ class DisplayInstaller {
   enum class Program : uint8_t { UNKNOWN, FIRMWARE, LOADER };
   // What the display may be asked now.
   struct Permit {
-    bool may_ask;      // it has power, and the power board knows this request
+    bool may_ask;      // the power board knows this request
     bool may_restart;  // the machine is in standby
   };
 
@@ -105,7 +103,6 @@ class DisplayInstaller {
     this->file_ = file;
     this->length_ = length - DISPLAY_FILE_HEAD;
     this->offset_ = 0;
-    this->erased_ = 0;
     this->restarts_ = RESTARTS;
     this->losses_ = LOSSES;
     this->starts_ = STARTS;
@@ -126,7 +123,7 @@ class DisplayInstaller {
     if (this->state_ >= State::FINISHING)
       return 99.0f;
     if (this->state_ < State::WRITING)
-      return this->erased_ * 0.01f;
+      return 0.0f;
     return this->length_ == 0 ? 0.0f : 10.0f + 88.0f * this->offset_ / this->length_;
   }
 
@@ -160,7 +157,7 @@ class DisplayInstaller {
       this->program_ = Program::UNKNOWN;
       this->misses_ = 0;
       this->is_open_ = false;
-      // Time for the start after its supply comes on.
+      // Time for the start of the display.
       this->pause_(now, WARM_UP_MS);
       return {};
     }
@@ -363,15 +360,12 @@ class DisplayInstaller {
       // The display has restarted, and its loader has started the old firmware.
       this->lose_(State::ASKING, now);
     } else if (answer.result == Result::BUSY) {
-      if (this->state_ == State::ERASING)
-        this->erased_ = std::min<uint16_t>(answer.erased, 1000);
       this->pause_(now, this->state_ == State::WRITING ? 0 : WORK_MS);
     } else if (answer.result != Result::DONE) {
       // The loader has restarted and knows nothing of this installation, or the flash has an error.
       this->lose_(State::ERASING, now, answer.result == Result::FLASH ? FLASH_MS : 0);
     } else if (this->state_ == State::ERASING) {
       this->offset_ = 0;
-      this->erased_ = 1000;
       this->enter_(State::WRITING, now);
     } else if (this->state_ == State::WRITING) {
       this->offset_ = std::min(this->offset_ + BLOCK, this->length_);
@@ -446,7 +440,6 @@ class DisplayInstaller {
       return;
     }
     this->losses_--;
-    this->erased_ = 0;
     this->has_restarted_ = false;
     this->enter_(next, now, wait);
   }
@@ -512,7 +505,6 @@ class DisplayInstaller {
   uint32_t heard_{0};
   uint32_t restarted_{0};
   uint32_t seen_{0};
-  uint16_t erased_{0};
   State state_{State::WATCHING};
   Program program_{Program::UNKNOWN};
   uint8_t tag_{0};
@@ -525,6 +517,60 @@ class DisplayInstaller {
   bool is_releasing_{false};
   bool has_restarted_{false};
   bool is_seen_{false};  // the new firmware has answered
+};
+
+// Installation that the user wants. A firmware that does not answer needs the plug pulled, which restarts this ESP32,
+// too. So the count is stored, and the installation goes on after the start.
+class DisplayOrder {
+ public:
+  using State = DisplayInstaller::State;
+  // How often an installation may begin to erase after a restart.
+  static constexpr uint8_t RESUMES = 3;
+
+  // What was stored.
+  void load(uint8_t resumes) { this->resumes_ = std::min(resumes, RESUMES); }
+  // What has to be stored, 0 without an installation that goes on.
+  uint8_t resumes() const { return this->resumes_; }
+  // Whether it goes on now. The loader listens only for a moment after the plug is put in, so the first try does not
+  // wait until the display may restart.
+  bool is_due(bool may_restart) const {
+    return this->resumes_ > 0 && !this->is_paused_ && (may_restart || !this->has_tried_);
+  }
+  // The user begins an installation.
+  void begin() {
+    this->resumes_ = RESUMES;
+    this->is_paused_ = false;
+    this->is_resumed_ = false;
+  }
+  // It goes on after a restart.
+  void resume() {
+    this->has_tried_ = true;
+    this->is_resumed_ = true;
+    this->is_counted_ = false;
+  }
+  // Follow the installation. Only one that erases counts.
+  void follow(State state) {
+    if (!this->is_resumed_ || this->is_counted_ || state < State::ERASING || state > State::CHECKING)
+      return;
+    this->is_counted_ = true;
+    this->resumes_--;
+  }
+  // Take the end of the installation.
+  void end(State state) {
+    if (state == State::ABSENT || state == State::STUCK) {
+      // It goes on after the next start of this ESP32.
+      this->is_paused_ = true;
+    } else if (state != State::FORBIDDEN || !this->is_resumed_) {
+      this->resumes_ = 0;
+    }
+  }
+
+ protected:
+  uint8_t resumes_{0};
+  bool has_tried_{false};   // since the start of this ESP32
+  bool is_paused_{false};
+  bool is_resumed_{false};
+  bool is_counted_{false};
 };
 
 }  // namespace esphome::ecam452

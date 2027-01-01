@@ -37,8 +37,7 @@ static constexpr uint32_t WLAN_OFF_HOLD_MS = 3000;        // keep a short EN-Pin
 static constexpr uint32_t ANSWER_MS = 200;
 static constexpr uint8_t REQUEST_TRIES = 5;
 static constexpr size_t REQUESTS_MAX = 64;
-// How often an installation on the display goes on after a restart of this ESP32.
-static constexpr uint8_t DISPLAY_RESUMES = 3;
+static const char *const ALLOW = "allow remote control: hold the key for the favourites at the display for 5 s";
 
 // Requests of the restart, and of the version after a seal without an answer.
 static constexpr uint32_t INSTALL_STEP_MS = 300;
@@ -107,8 +106,9 @@ void ECAM452::setup() {
   if (!this->install_pref_.load(&this->is_install_waiting_))
     this->is_install_waiting_ = false;
   this->display_pref_ = global_preferences->make_preference<uint8_t>(0xECA45206);
-  if (!this->display_pref_.load(&this->display_resumes_))
-    this->display_resumes_ = 0;
+  if (!this->display_pref_.load(&this->display_stored_))
+    this->display_stored_ = 0;
+  this->display_order_.load(this->display_stored_);
   this->display_.set_tag(static_cast<uint8_t>(random_uint32()));
   this->bean_count_pref_ = global_preferences->make_preference<BeanCount>(0xECA45205);
   if (!this->bean_count_pref_.load(&this->bean_count_)) {
@@ -471,7 +471,7 @@ void ECAM452::on_answer_(const Request &request, const std::vector<uint8_t> &con
   if (content.empty() || content.back() == static_cast<uint8_t>(Outcome::DONE))
     return;
   if (request.kind == Kind::POWER) {
-    this->tell_request("Power refused: allow remote control in the settings of the machine");
+    this->tell_request(std::string("Power refused: ") + ALLOW);
   } else {
     ESP_LOGW(TAG, "Request of kind %u refused", static_cast<unsigned>(request.kind));
   }
@@ -482,8 +482,7 @@ void ECAM452::on_command_(const Request &request, const std::vector<uint8_t> &co
   const bool is_start = is_brew(request);
   const bool is_done = !content.empty() && content[0] == static_cast<uint8_t>(Outcome::DONE);
   if (!is_done) {
-    this->tell_request(std::string(is_start ? "Drink" : "Cancel") +
-                       " refused: allow remote control in the settings of the machine");
+    this->tell_request(std::string(is_start ? "Drink" : "Cancel") + " refused: " + ALLOW);
   } else if (is_start && content.size() >= 3) {
     const std::string reason = recipe_error_text(content[2]);
     if (reason.empty())
@@ -959,11 +958,10 @@ void ECAM452::watch_link_() {
 // ---------------------------------------------------------------------------
 
 bool ECAM452::may_ask_display_() const {
-  return !this->is_installing() && !this->is_silent_ && this->has_state_ && this->state_.is_supplied &&
-         this->messages_ == PROTOCOL_VERSION;
+  return !this->is_installing() && !this->is_silent_ && this->has_state_ && this->messages_ == PROTOCOL_VERSION;
 }
 
-bool ECAM452::begin_display_(const uint8_t *file, size_t length, uint8_t resumes) {
+bool ECAM452::install_display(const uint8_t *file, size_t length) {
   if (this->is_installing_display() || length <= DISPLAY_FILE_HEAD)
     return false;
   const char *reason = nullptr;
@@ -973,8 +971,6 @@ bool ECAM452::begin_display_(const uint8_t *file, size_t length, uint8_t resumes
     reason = "the machine does not answer";
   } else if (this->messages_ != PROTOCOL_VERSION) {
     reason = "update the power board first";
-  } else if (!this->state_.is_supplied) {
-    reason = "the display has no power. Turn the machine on and off again";
   } else if (!this->state_.is_standby() && !this->display_.is_empty()) {
     reason = "turn the machine off first";
   }
@@ -983,31 +979,36 @@ bool ECAM452::begin_display_(const uint8_t *file, size_t length, uint8_t resumes
     return false;
   }
   ESP_LOGI(TAG, "Installing a firmware on the display board");
-  this->pending_brew_id_ = 0;
-  this->remember_display_(resumes);
-  this->display_.begin(file, length, millis());
-  this->fast_loop_.start();
+  this->display_order_.begin();
+  this->begin_display_(file, length);
   return true;
 }
 
-bool ECAM452::is_display_waiting() const {
-  return this->display_resumes_ > 0 && !this->is_installing_display() && !this->is_install_waiting() &&
-         this->may_ask_display_() && (this->state_.is_standby() || this->display_.is_empty());
+void ECAM452::begin_display_(const uint8_t *file, size_t length) {
+  this->pending_brew_id_ = 0;
+  this->display_.begin(file, length, millis());
+  this->fast_loop_.start();
 }
 
-bool ECAM452::install_display(const uint8_t *file, size_t length) {
-  return this->begin_display_(file, length, DISPLAY_RESUMES);
+bool ECAM452::is_display_waiting() const {
+  return !this->is_installing_display() && !this->is_install_waiting() && this->may_ask_display_() &&
+         this->display_order_.is_due(this->state_.is_standby() || this->display_.is_empty());
 }
 
 bool ECAM452::resume_display(const uint8_t *file, size_t length) {
-  return this->is_display_waiting() && this->begin_display_(file, length, this->display_resumes_ - 1);
+  if (!this->is_display_waiting() || length <= DISPLAY_FILE_HEAD)
+    return false;
+  ESP_LOGI(TAG, "Going on with the firmware of the display board");
+  this->display_order_.resume();
+  this->begin_display_(file, length);
+  return true;
 }
 
-void ECAM452::remember_display_(uint8_t resumes) {
-  if (this->display_resumes_ == resumes)
+void ECAM452::remember_display_() {
+  if (this->display_stored_ == this->display_order_.resumes())
     return;
-  this->display_resumes_ = resumes;
-  this->display_pref_.save(&this->display_resumes_);
+  this->display_stored_ = this->display_order_.resumes();
+  this->display_pref_.save(&this->display_stored_);
   global_preferences->sync();
 }
 
@@ -1021,13 +1022,18 @@ void ECAM452::run_display_() {
         encode_packet({static_cast<uint8_t>(Kind::DISPLAY), this->display_.tag(), content});
     this->write_array(bytes.data(), bytes.size());
   }
+  this->display_order_.follow(this->display_.state());
   if (this->display_.state() >= DisplayInstaller::State::DONE)
     this->end_display_();
+  // The request goes first, because the loader waits only for a moment.
+  this->remember_display_();
 }
 
 void ECAM452::end_display_() {
   const char *error = nullptr;
-  switch (this->display_.state()) {
+  const DisplayInstaller::State state = this->display_.state();
+  this->display_order_.end(state);
+  switch (state) {
     case DisplayInstaller::State::DONE:
       break;
     case DisplayInstaller::State::ABSENT:
@@ -1052,10 +1058,16 @@ void ECAM452::end_display_() {
       error = "the display does not answer after its start";
       break;
   }
-  this->remember_display_(0);
   this->fast_loop_.stop();
   this->display_.end(millis());
-  this->tell_request(error == nullptr ? "Display update done" : std::string("Display update failed: ") + error);
+  if (this->display_order_.resumes() == 0) {
+    this->tell_request(error == nullptr ? "Display update done" : std::string("Display update failed: ") + error);
+  } else if (state == DisplayInstaller::State::FORBIDDEN) {
+    this->tell_request("Display update waits: turn the machine off");
+  } else {
+    this->tell_request(std::string("Display update waits: ") + error +
+                       ". Pull the plug of the machine and put it in again");
+  }
 }
 
 }  // namespace esphome::ecam452

@@ -66,12 +66,11 @@ def read_file(board, path):
 
 
 def find_file(config):
-    """Get the file of a configuration, None for a display without one."""
-    board = config[CONF_BOARD]
+    """Get the file of a configuration, None without one."""
     if CONF_FILE in config:
         return CORE.relative_config_path(config[CONF_FILE])
-    path = DEFAULT_FILES[board]
-    return None if board == DISPLAY and not path.is_file() else path
+    path = DEFAULT_FILES[config[CONF_BOARD]]
+    return path if path.is_file() else None
 
 
 def validate_content(config):

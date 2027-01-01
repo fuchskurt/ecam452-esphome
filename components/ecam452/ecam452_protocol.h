@@ -158,7 +158,6 @@ struct MachineState {
   // Loads that are on.
   bool motor_up{false}, motor_home{false}, heater{false}, pump{false}, grinder{false}, valve_boiler{false},
       valve_outlet{false};
-  bool is_supplied{false};       // the display has power
   uint32_t digest{0};            // differs after a change of a parameter
   uint8_t heater_level{0};       // percent of the full power
   uint8_t frequency{0};          // Hz, 0 = no mains
