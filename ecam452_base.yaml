@@ -376,6 +376,15 @@ button:
     action: beans_refilled
     name: "Beans Refilled"
     icon: mdi:seed-plus
+  # Compares the pictures of the display with the file, also with the same version, and writes what differs.
+  - platform: template
+    name: "Repair Display Pictures"
+    icon: mdi:image-refresh
+    entity_category: config
+    on_press:
+      - update.perform:
+          id: pictures_update
+          force_update: true
 
   # Programs
 

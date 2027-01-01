@@ -440,7 +440,7 @@ class PictureInstaller {
     Packed &own = this->queue_.front().number == this->asked_ ? this->queue_.front() : this->queue_.back();
     if (result == RESULT_REFUSED) {
       if (own.tries >= TRIES) {
-        this->finish_(State::FAILED, "the display does not keep a sector");
+        this->finish_(State::FAILED, "a sector of the file is damaged, or does not reach the display");
         return;
       }
       own.tries++;

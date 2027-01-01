@@ -249,9 +249,12 @@ substitutions:
 
 This address is a file in the folder `www` of the configuration of Home Assistant. The server has to send parts of a file (`Range`).
 
-"Display Pictures" looks for a new version every 6 hours, and **Install** sends it to the display. That takes some minutes by calculation, and the machine
+"Display Pictures" looks for a new version every 6 hours, and **Install** sends it to the display. The first time takes about 11 minutes by simulation, and the machine
 can make drinks meanwhile. Only parts that differ are loaded. After a loss of the network or the supply press **Install** again: it goes on with
 what is missing. The display shows the new pictures after its next standby. Its firmware has to know these messages, so update it first.
+
+"Repair Display Pictures" compares all of them with the file, also with the same version, and writes what differs. Press it if "Display Program" tells
+`Plain` or a picture is missing, although "Display Pictures" is up to date.
 
 ### Tests
 
