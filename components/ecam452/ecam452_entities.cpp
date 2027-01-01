@@ -128,9 +128,6 @@ void ECAM452Button::press_action() {
     case ButtonAction::REMOVE_BREW_UNIT:
       this->parent_->run(Function::REMOVE_BREW_UNIT);
       break;
-    case ButtonAction::END_QUICK_DISPLAY:
-      this->parent_->end_quick_display();
-      break;
     case ButtonAction::REMOVE_FILTER:
       this->parent_->remove_filter();
       break;

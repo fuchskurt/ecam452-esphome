@@ -490,11 +490,6 @@ void ECAM452::remove_filter() {
   this->tell_request("The water filter is taken out");
 }
 
-void ECAM452::end_quick_display() {
-  this->set_display_(DISPLAY_QUICK, 0);
-  this->tell_request("The display goes back to its usual picture rate");
-}
-
 void ECAM452::power_toggle() { this->run(this->state_.is_standby() ? Function::SWITCH_ON : Function::SWITCH_OFF); }
 
 // ---------------------------------------------------------------------------
@@ -995,7 +990,6 @@ void ECAM452::publish_choices_() {
   publish(this->soft_tones_switch_, DISPLAY_SOFT.get(display) != 0, "Soft tones");
   publish(this->dark_after_select_, DISPLAY_DARK.get(display), "Time until the display is dark");
   publish(this->standby_brightness_select_, DISPLAY_DIM.get(display), "Brightness in the standby");
-  publish(this->quick_display_binary_sensor_, DISPLAY_QUICK.get(display) != 0);
   this->publish_profile_();
   this->publish_beans_();
 }

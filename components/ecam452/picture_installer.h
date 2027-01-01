@@ -96,6 +96,7 @@ class PictureInstaller {
     this->display_ = display;
     this->may_connect_ = false;
     this->source_ = source;
+    this->head_ = {};
     this->table_.clear();
     this->failures_ = 0;
     this->restarts_ = 0;

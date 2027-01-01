@@ -26,7 +26,7 @@ static const char *const TAG = "ecam452.pictures";
 // Until the first look at the file, so that the network is there, between two looks, and after one that failed.
 static const uint32_t FIRST_MS = 30000;
 static const uint32_t LOOK_MS = 6 * 3600 * 1000;
-static const uint32_t AGAIN_MS = 3600 * 1000;
+static const uint32_t AGAIN_MS = 600 * 1000;
 // Without the whole head.
 static const uint32_t STALL_MS = 15000;
 // Steps in which the progress is told, in percent.
@@ -79,6 +79,12 @@ void PictureUpdate::setup() {
 void PictureUpdate::loop() {
   const PictureInstaller &pictures = this->parent_->get_pictures();
   if (pictures.is_running()) {
+    // The installation has read the head, too.
+    if (pictures.version() != 0 && pictures.version() != this->latest_) {
+      this->take_(pictures.version());
+      this->update_info_.latest_version = DisplayInstaller::version_text(this->latest_);
+      this->state_ = update::UPDATE_STATE_UNKNOWN;  // so that it is told
+    }
     const float progress = pictures.progress();
     if (this->state_ != update::UPDATE_STATE_INSTALLING || progress >= this->update_info_.progress + STEP) {
       this->update_info_.has_progress = true;
@@ -130,12 +136,17 @@ void PictureUpdate::read_head_() {
     this->wait_ = AGAIN_MS;
     return;
   }
+  if (this->take_(head.version))
+    this->tell_();
+}
+
+bool PictureUpdate::take_(uint32_t version) {
   this->wait_ = LOOK_MS;
-  if (head.version == this->latest_)
-    return;
-  this->latest_ = head.version;
-  this->parent_->set_offer(Part::PICTURES, head.version);
-  this->tell_();
+  if (version == this->latest_)
+    return false;
+  this->latest_ = version;
+  this->parent_->set_offer(Part::PICTURES, version);
+  return true;
 }
 
 void PictureUpdate::tell_() {

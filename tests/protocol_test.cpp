@@ -103,8 +103,8 @@ static void test_values() {
 }
 
 static void test_display_bits() {
-  // English, soft tones, 60 Hz, 5 min and 20 %.
-  CHECK(DISPLAY_LANGUAGE.get(0x77) == 1 && DISPLAY_SOFT.get(0x77) == 1 && DISPLAY_QUICK.get(0x77) == 1);
+  // English, soft tones, 1 min and 20 %.
+  CHECK(DISPLAY_LANGUAGE.get(0x77) == 1 && DISPLAY_SOFT.get(0x77) == 1);
   CHECK(DISPLAY_DARK.get(0x77) == 2 && DISPLAY_DIM.get(0x77) == 3);
   CHECK(DISPLAY_LANGUAGE.with(0x77, 0) == 0x76 && DISPLAY_DIM.with(0x77, 7) == 0xF7 && DISPLAY_DARK.with(0, 3) == 0x18);
   CHECK(DISPLAY_SOFT.with(0xFF, 0) == 0xFD && DISPLAY_LANGUAGE.with(0, 3) == 1);

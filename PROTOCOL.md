@@ -107,7 +107,7 @@ without a record only asks for a sign of life. Nothing is read by a timer.
 | 5, 16, 17         | water hardness, temperature of the coffee, auto-off                                  |
 | 18                | switches: bit 2 tones, bit 4 energy saving, bit 7 a water filter in the tank. A Set has only these bits |
 | 27                | radio module: bit 0 on, bit 1 remote control                                         |
-| 9000              | a byte each: active profile, active beans from 1 on or 0, brightness of the display in %, display: bit 0 English, bit 1 soft tones, bit 2 60 Hz (only read here), bits 3 and 4 time until it is dark, bits 5 to 7 brightness in the standby |
+| 9000              | a byte each: active profile, active beans from 1 on or 0, brightness of the display in %, display: bit 0 English, bit 1 soft tones, bit 2 free, bits 3 and 4 time until it is dark, bits 5 to 7 brightness in the standby |
 | 9001-9047         | changed recipes, 0 for a free place                                                  |
 | 9048 + 6 × profile | name (4 values, UTF-8), favourites (2 values, a bit for each drink)                 |
 | 9072 + 6 × place  | name of the beans (4 values), then a byte each: dial of the grinder, temperature + 1, strength: 1 stronger, 2 weaker, roast: 1 light, 2 medium, 3 dark. The last value is the good cup: time in 0.1 s (2), thickness (1), 0 |

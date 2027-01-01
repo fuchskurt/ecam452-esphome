@@ -180,7 +180,6 @@ class ECAM452 : public Component,
   SUB_BINARY_SENSOR(outlet_valve)
   SUB_BINARY_SENSOR(waiting)
   SUB_BINARY_SENSOR(remote_control)
-  SUB_BINARY_SENSOR(quick_display)
   SUB_SELECT(temperature)
   SUB_SELECT(auto_off)
   SUB_SELECT(water_hardness)
@@ -224,7 +223,6 @@ class ECAM452 : public Component,
   // The water filter was taken out, and no new one follows.
   void remove_filter();
   // Take back the picture rate that only the display can set, if its picture cannot be read.
-  void end_quick_display();
   void power_on() { this->run(Function::SWITCH_ON); }
   void power_off() { this->run(Function::SWITCH_OFF); }
   void power_toggle();

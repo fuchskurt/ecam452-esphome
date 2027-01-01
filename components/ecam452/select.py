@@ -58,7 +58,7 @@ TYPES = {
     ),
     "dark_after": (
         SelectType.DARK_AFTER,
-        ["30 s", "1 min", "5 min", "30 min"],
+        ["15 s", "30 s", "1 min", "5 min"],
         "mdi:monitor-off",
     ),
     "standby_brightness": (

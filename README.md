@@ -89,8 +89,6 @@ display, and checks each request.
 - `Drink:` Coffee, Milk and Water of the running or last drink.
 - Brew unit and grinder: position, motor, Grinder, Puck Thickness and the wanted one, Last Dose in grams, Last Extraction Time.
 - Display Program: `Pictures`, or `Plain` without them. `slow` and `pull the plug once` tell that its processor has not its full clock.
-  Display With 60 Hz is turned on only at the display, after the user has seen the picture. End Display With 60 Hz takes it back, if the
-  picture cannot be read any more.
 - Mains Voltage and Frequency, Time Until Off, Last Fault, Reset Cause, Remote Control Allowed.
 - Link Errors Display and Link Errors WiFi Module: damaged messages that the power board has got since its start.
 - Lifetime counters: all drinks, coffees with milk, black coffees, each usual drink, iced coffees, cold brews, drinks to go, cups by
@@ -178,6 +176,12 @@ The ESP32 reports low beans to the power board, which warns at the display, too.
 The display shows up to six entities of Home Assistant after a touch in the standby. Write the name of an entity into `Display Tile 1` to
 `Display Tile 6`, such as `light.kitchen`. It works at once, without a new firmware, and is kept.
 
+Without writing names, the blueprint [display_tiles.yaml](homeassistant/display_tiles.yaml) has a list to search for each tile:
+
+1. In Home Assistant open Settings, Automations & scenes, Blueprints, Import blueprint, and give the address
+   `https://github.com/fuchskurt/ecam452-esphome/blob/main/homeassistant/display_tiles.yaml`.
+2. Create an automation from it, choose the machine and the entities, and save. Each time it is saved the choice goes to the machine.
+
 - A touch switches `light`, `switch`, `cover`, `scene` and `script`. `sensor` and `binary_sensor` are only shown. Locks, alarm systems and all others
   are refused.
 - A question mark behind the name, such as `switch.boiler?`, lets the display ask before it switches. It always asks for a `cover` that is a
@@ -252,7 +256,7 @@ substitutions:
 
 This address is a file in the folder `www` of the configuration of Home Assistant. The server has to send parts of a file (`Range`).
 
-"Display Pictures" looks for a new version every 6 hours, and **Install** sends it to the display. The first time takes about 11 minutes by simulation, and the machine
+"Display Pictures" looks for a new version every 6 hours, and after a look without an answer again in 10 minutes. Press **Install** to send it to the display. The first time takes about 16 minutes, and the machine
 can make drinks meanwhile. While it makes one, no new connection to the server begins, so that Cancel Brew is not late. Only parts that differ
 are loaded. After a loss of the network or the supply press **Install** again: it goes on with
 what is missing. The display shows the new pictures after its next standby. It uses only those of its own version, so update its firmware first. Until the
