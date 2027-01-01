@@ -97,27 +97,27 @@ static constexpr SymbolName DOMAINS[] = {
     {"script", Symbol::SCENE}, {"cover", Symbol::BLIND},
 };
 
-// Conditions of a weather entity, with words for one without a temperature.
+// Conditions of a weather entity with their words.
 struct Weather {
   const char *state;
   Symbol symbol;
   const char *words[2];  // German and English
 };
 static constexpr Weather WEATHER[] = {
-    {"clear-night", Symbol::SCENE, {"klar", "clear"}},
-    {"cloudy", Symbol::CLOUD, {"bewölkt", "cloudy"}},
-    {"fog", Symbol::FOG, {"Nebel", "fog"}},
-    {"hail", Symbol::SNOW, {"Hagel", "hail"}},
-    {"lightning", Symbol::STORM, {"Gewitter", "thunder"}},
-    {"lightning-rainy", Symbol::STORM, {"Gewitter", "thunder"}},
-    {"partlycloudy", Symbol::PARTLY, {"heiter", "fair"}},
-    {"pouring", Symbol::RAIN, {"Starkregen", "pouring"}},
-    {"rainy", Symbol::RAIN, {"Regen", "rain"}},
-    {"snowy", Symbol::SNOW, {"Schnee", "snow"}},
-    {"snowy-rainy", Symbol::SNOW, {"Schneeregen", "sleet"}},
-    {"sunny", Symbol::SUN, {"sonnig", "sunny"}},
-    {"windy", Symbol::FOG, {"windig", "windy"}},
-    {"windy-variant", Symbol::FOG, {"windig", "windy"}},
+    {"clear-night", Symbol::SCENE, {"Klare Nacht", "Clear night"}},
+    {"cloudy", Symbol::CLOUD, {"Wolken", "Clouds"}},
+    {"fog", Symbol::FOG, {"Nebel", "Fog"}},
+    {"hail", Symbol::SNOW, {"Hagel", "Hail"}},
+    {"lightning", Symbol::STORM, {"Gewitter", "Thunder"}},
+    {"lightning-rainy", Symbol::STORM, {"Gewitter", "Thunder"}},
+    {"partlycloudy", Symbol::PARTLY, {"Sonne, Wolken", "Sun, clouds"}},
+    {"pouring", Symbol::RAIN, {"Starkregen", "Heavy rain"}},
+    {"rainy", Symbol::RAIN, {"Regen", "Rain"}},
+    {"snowy", Symbol::SNOW, {"Schnee", "Snow"}},
+    {"snowy-rainy", Symbol::SNOW, {"Schneeregen", "Sleet"}},
+    {"sunny", Symbol::SUN, {"Sonne", "Sun"}},
+    {"windy", Symbol::FOG, {"Wind", "Wind"}},
+    {"windy-variant", Symbol::FOG, {"Wind", "Wind"}},
 };
 
 static const Weather *weather_of(const TileChoice &choice, const TileState &state) {
@@ -300,7 +300,10 @@ std::vector<uint8_t> tile_content(const TileChoice &choice, const TileState &sta
     out.push_back(static_cast<uint8_t>(own.size()));
     out.insert(out.end(), own.begin(), own.end());
   };
-  add(state.name.empty() ? choice.entity.substr(choice.entity.find('.') + 1) : state.name, NAME_MAX_BYTES);
+  // Below the temperature is what the weather is like.
+  const Weather *weather = state.temperature.empty() ? nullptr : weather_of(choice, state);
+  const std::string name = state.name.empty() ? choice.entity.substr(choice.entity.find('.') + 1) : state.name;
+  add(weather != nullptr ? weather->words[is_english ? 1 : 0] : name, NAME_MAX_BYTES);
   add(value_of(choice, state, is_english), VALUE_MAX_BYTES);
   add(state.unit, UNIT_MAX_BYTES);
   return out;
