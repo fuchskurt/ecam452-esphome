@@ -17,6 +17,7 @@
 #pragma once
 
 #include "display_installer.h"
+#include "display_talk.h"
 #include "ecam452_protocol.h"
 #include "installer.h"
 #include "link.h"
@@ -34,10 +35,18 @@
 #include "esphome/components/text/text.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/uart/uart.h"
+#ifdef USE_OTA_STATE_LISTENER
+#include "esphome/components/ota/ota_backend.h"
+#endif
+#ifdef USE_TIME
+#include "esphome/components/time/real_time_clock.h"
+#endif
 
 #include <array>
 #include <initializer_list>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // ESPHome has no such macro for texts.
@@ -50,7 +59,11 @@
 
 namespace esphome::ecam452 {
 
-class ECAM452 : public Component, public uart::UARTDevice {
+class ECAM452 : public Component,
+#ifdef USE_OTA_STATE_LISTENER
+                public ota::OTAGlobalStateListener,
+#endif
+                public uart::UARTDevice {
  public:
   void setup() override;
   void loop() override;
@@ -61,6 +74,10 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void set_bean_capacity(uint16_t grams) { this->bean_capacity_ = grams; }
   // Names of the drinks in the order of their numbers.
   void set_drinks(std::initializer_list<const char *> names);
+#ifdef USE_TIME
+  // Clock of the display.
+  void set_clock(time::RealTimeClock *clock) { this->clock_ = clock; }
+#endif
 
   SUB_SENSOR(brew_progress)
   SUB_SENSOR(descale_level)
@@ -124,6 +141,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_SENSOR(drink_coffee)
   SUB_SENSOR(drink_milk)
   SUB_SENSOR(drink_water)
+  SUB_SENSOR(good_cup_time)
+  SUB_SENSOR(good_cup_thickness)
   SUB_SENSOR(damaged_display)
   SUB_SENSOR(damaged_module)
   SUB_TEXT_SENSOR(machine_state)
@@ -139,6 +158,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_TEXT_SENSOR(brew_phase)
   SUB_TEXT_SENSOR(waiting_for)
   SUB_TEXT_SENSOR(running_drink)
+  SUB_TEXT_SENSOR(display_program)
   SUB_BINARY_SENSOR(brewing)
   SUB_BINARY_SENSOR(ready)
   SUB_BINARY_SENSOR(grounds_full)
@@ -160,6 +180,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_BINARY_SENSOR(outlet_valve)
   SUB_BINARY_SENSOR(waiting)
   SUB_BINARY_SENSOR(remote_control)
+  SUB_BINARY_SENSOR(quick_display)
   SUB_SELECT(temperature)
   SUB_SELECT(auto_off)
   SUB_SELECT(water_hardness)
@@ -171,8 +192,13 @@ class ECAM452 : public Component, public uart::UARTDevice {
   SUB_SELECT(recipe_tea)
   SUB_SELECT(bean_temperature)
   SUB_SELECT(bean_strength)
+  SUB_SELECT(bean_roast)
+  SUB_SELECT(language)
+  SUB_SELECT(dark_after)
+  SUB_SELECT(standby_brightness)
   SUB_SWITCH(energy_saving)
   SUB_SWITCH(beep)
+  SUB_SWITCH(soft_tones)
   SUB_SWITCH(power)
   SUB_SWITCH(favorite)
   SUB_NUMBER(recipe_volume)
@@ -197,6 +223,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void run(Function function);
   // The water filter was taken out, and no new one follows.
   void remove_filter();
+  // Take back the picture rate that only the display can set, if its picture cannot be read.
+  void end_quick_display();
   void power_on() { this->run(Function::SWITCH_ON); }
   void power_off() { this->run(Function::SWITCH_OFF); }
   void power_toggle();
@@ -214,6 +242,10 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void set_energy_saving(bool on) { this->set_switch_(SWITCH_SAVING, on); }
   void set_beep(bool on) { this->set_switch_(SWITCH_TONES, on); }
   void set_brightness(uint8_t percent) { this->set_choice_(CHOICE_BRIGHTNESS, percent); }
+  void set_language(uint8_t v) { this->set_display_(DISPLAY_LANGUAGE, v); }
+  void set_soft_tones(bool on) { this->set_display_(DISPLAY_SOFT, on ? 1 : 0); }
+  void set_dark_after(uint8_t v) { this->set_display_(DISPLAY_DARK, v); }
+  void set_standby_brightness(uint8_t v) { this->set_display_(DISPLAY_DIM, v); }
 
   // --- Profiles ---
   void set_profile(uint8_t profile) { this->set_choice_(CHOICE_PROFILE, profile); }
@@ -226,9 +258,11 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // Places from 1 on, 0 for none.
   void set_beans(uint8_t place) { this->set_choice_(CHOICE_BEANS, place); }
   void set_beans_name(const std::string &name);
-  void set_beans_dial(uint8_t dial) { this->set_beans_change_(0, dial); }
-  void set_beans_temperature(uint8_t v) { this->set_beans_change_(1, v); }
-  void set_beans_strength(uint8_t v) { this->set_beans_change_(2, v); }
+  void set_beans_dial(uint8_t dial) { this->set_beans_change_({{BEANS_DIAL, dial}}); }
+  void set_beans_temperature(uint8_t v) { this->set_beans_change_({{BEANS_TEMPERATURE, v}}); }
+  void set_beans_strength(uint8_t v) { this->set_beans_change_({{BEANS_STRENGTH, v}}); }
+  // The roast only chooses the temperature that these beans begin with.
+  void set_beans_roast(uint8_t roast);
   // Put beans on the first free place, and use them.
   void create_beans(const std::string &name);
   // Free the place of the active beans.
@@ -250,7 +284,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // --- Firmware of the power board ---
   // Install the firmware of a `file` with this length, which has to stay there. Returns whether it begins.
   bool install(const uint8_t *file, size_t length);
-  bool is_installing() const { return this->install_ != Install::NONE; }
+  bool is_installing() const { return this->install_ != Install::NONE || this->announced_ == Part::POWER; }
   float get_install_progress() const { return this->installer_.progress(); }
   // Whether the loader waits for a firmware.
   bool is_empty() const { return this->link_.is_empty(); }
@@ -267,7 +301,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   // --- Firmware of the display board ---
   // Install the firmware of a `file` with this length, which has to stay there. Returns whether it begins.
   bool install_display(const uint8_t *file, size_t length);
-  bool is_installing_display() const { return this->display_.is_running(); }
+  bool is_installing_display() const { return this->display_.is_running() || this->announced_ == Part::DISPLAY; }
   // Go on with an installation that a restart of this ESP32 has ended. Returns whether it begins.
   bool resume_display(const uint8_t *file, size_t length);
   // Whether an installation waits since before the start of this ESP32, and can begin now.
@@ -280,6 +314,32 @@ class ECAM452 : public Component, public uart::UARTDevice {
   }
   const DisplayInstaller &get_display() const { return this->display_; }
 
+  // --- Pictures of the display, tiles and versions ---
+  // Install the file of a `source`, which has to stay there. Returns whether it begins.
+  bool install_pictures(PictureSource *source);
+  const PictureInstaller &get_pictures() const { return this->pictures_; }
+  // Whether the display has told which pictures it has, and their version, 0 without whole ones.
+  bool knows_pictures() const { return this->talk_.is_present(); }
+  uint32_t get_pictures_version() const {
+    return this->new_pictures_ != 0 ? this->new_pictures_ : this->talk_.glance().pictures;
+  }
+  // Version that this ESP32 can install, 0 for none.
+  // Whether the machine waits, so that a connection of the network, which can stop the loop for seconds, delays nothing.
+  bool may_connect() const { return this->state_.is_ready() || this->state_.is_standby(); }
+  void set_offer(Part part, uint32_t version) { this->offers_[static_cast<size_t>(part)] = version; }
+  // Content of a tile, empty for none.
+  void set_tile(uint8_t place, std::vector<uint8_t> content) { this->talk_.set_tile(place, std::move(content)); }
+  // Whether Home Assistant is connected. Without it the display shows no tiles.
+  void set_linked(bool is_linked) { this->is_linked_ = is_linked; }
+  // Take the place of a tile that was pressed.
+  bool take_press(uint8_t &place) { return this->talk_.take_press(place); }
+  bool is_english() const {
+    return DISPLAY_LANGUAGE.get(byte_of(this->values_.get(VALUE_CHOICES), CHOICE_DISPLAY)) != 0;
+  }
+#ifdef USE_OTA_STATE_LISTENER
+  void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *component) override;
+#endif
+
   // WLAN-disable request (EN-Pin).
   void set_wlan_disabled(bool disabled);
   bool wlan_disabled() const { return this->wlan_disabled_; }
@@ -289,6 +349,12 @@ class ECAM452 : public Component, public uart::UARTDevice {
   static constexpr int CHOICE_PROFILE = 0;
   static constexpr int CHOICE_BEANS = 1;
   static constexpr int CHOICE_BRIGHTNESS = 2;
+  static constexpr int CHOICE_DISPLAY = 3;
+  // Bytes of the changes of beans.
+  static constexpr int BEANS_DIAL = 0;
+  static constexpr int BEANS_TEMPERATURE = 1;
+  static constexpr int BEANS_STRENGTH = 2;
+  static constexpr int BEANS_ROAST = 3;
 
   // --- Requests ---
   // Why the power board can get no request of the user, nullptr if it can.
@@ -302,7 +368,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void set_(uint16_t first, const std::vector<uint32_t> &values);
   void set_switch_(uint32_t bit, bool on);
   void set_choice_(int place, uint8_t choice);
-  void set_beans_change_(int place, uint8_t change);
+  void set_display_(DisplayBits bits, uint8_t value);
+  void set_beans_change_(std::initializer_list<std::pair<int, uint8_t>> changes);
   void set_shares_(uint16_t first, const std::string *name, uint32_t fifth, uint32_t sixth);
   void ask_recipe_();
 
@@ -343,6 +410,17 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void begin_display_(const uint8_t *file, size_t length);
   void run_display_();
   void end_display_();
+  void send_display_(uint8_t tag, const std::vector<uint8_t> &content);
+  void on_display_(const Packet &packet);
+  void run_talk_();
+  void end_pictures_();
+  std::array<uint8_t, 5> time_() const;
+  News news_() const;
+  // Show what became of an update on the display for a while.
+  void tell_ending_(Part part, Stage stage);
+  // Tell the display of an update, which begins with run_announced_().
+  void announce_(Part part);
+  void run_announced_();
   void remember_display_();
 
   // --- Installation ---
@@ -416,6 +494,26 @@ class ECAM452 : public Component, public uart::UARTDevice {
   ESPPreferenceObject display_pref_;
   DisplayOrder display_order_;
   uint8_t display_stored_{0};  // its count in the flash
+
+  DisplayTalk talk_;
+  uint8_t talk_tag_{0};
+  PictureInstaller pictures_;
+  uint32_t new_pictures_{0};  // version that the display has got and takes with its next restart, 0 = none
+  std::array<uint32_t, PARTS> offers_{};
+  struct Ending {
+    Stage stage;  // NONE = none
+    uint32_t since;
+  };
+  std::array<Ending, PARTS> endings_{};
+  std::optional<Part> announced_;  // its update begins once the display knows it
+  uint32_t announced_ms_{0};
+  const uint8_t *display_file_{nullptr};
+  size_t display_length_{0};
+  int module_percent_{-1};  // of an update of this ESP32, -1 = none
+  bool is_linked_{false};
+#ifdef USE_TIME
+  time::RealTimeClock *clock_{nullptr};
+#endif
 };
 
 }  // namespace esphome::ecam452

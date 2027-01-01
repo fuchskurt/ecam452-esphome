@@ -32,6 +32,11 @@ TYPES = {
     "waiting_for": text_sensor.text_sensor_schema(
         icon="mdi:account-clock",
     ),
+    # Which program of the display runs.
+    "display_program": text_sensor.text_sensor_schema(
+        icon="mdi:monitor-shimmer",
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+    ),
     "favorites": text_sensor.text_sensor_schema(
         icon="mdi:star",
     ),

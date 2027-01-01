@@ -210,6 +210,14 @@ TYPES = {
         unit_of_measurement=UNIT_SECOND,
         device_class=DEVICE_CLASS_DURATION,
     ),
+    # Test espresso of the active beans that the user has liked, 0 without one.
+    "good_cup_time": _measured(
+        "mdi:timer-star-outline",
+        accuracy_decimals=1,
+        unit_of_measurement=UNIT_SECOND,
+        device_class=DEVICE_CLASS_DURATION,
+    ),
+    "good_cup_thickness": _measured("mdi:coffee-maker-check-outline"),
     # Amounts of the running or last drink.
     "drink_coffee": _measured("mdi:coffee", unit_of_measurement=UNIT_MILLILITRE),
     "drink_milk": _measured(

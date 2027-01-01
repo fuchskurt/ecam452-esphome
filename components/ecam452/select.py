@@ -46,6 +46,26 @@ TYPES = {
         ["As in the recipe", "Stronger", "Weaker"],
         "mdi:coffee",
     ),
+    "bean_roast": (
+        SelectType.BEAN_ROAST,
+        ["Unknown", "Light", "Medium", "Dark"],
+        "mdi:fire",
+    ),
+    "language": (
+        SelectType.LANGUAGE,
+        ["German", "English"],
+        "mdi:translate",
+    ),
+    "dark_after": (
+        SelectType.DARK_AFTER,
+        ["30 s", "1 min", "5 min", "30 min"],
+        "mdi:monitor-off",
+    ),
+    "standby_brightness": (
+        SelectType.STANDBY_BRIGHTNESS,
+        ["As by day", "10 %", "15 %", "20 %", "30 %", "40 %", "60 %", "80 %"],
+        "mdi:brightness-4",
+    ),
     "recipe_drink": (
         SelectType.RECIPE_DRINK,
         [name for _, name in DRINKS],
@@ -67,7 +87,17 @@ TYPES = {
     ),
     "recipe_tea": (
         SelectType.RECIPE_TEA,
-        ["None", "78 °C", "86 °C", "91 °C", "96 °C"],
+        [
+            "None",
+            "Green, 78 °C",
+            "White, 86 °C",
+            "Oolong, 91 °C",
+            "Black, 96 °C",
+            "Fruit, 96 °C",
+            "Herbs, 96 °C",
+            "Rooibos, 96 °C",
+            "Mint, 96 °C",
+        ],
         "mdi:tea",
     ),
 }

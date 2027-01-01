@@ -64,7 +64,7 @@ An answer has the tag of its request and the kind plus `80`. Its first byte is t
 After a refused Set a Hello brings all values again, so that the entities show those of the power board.
 
 - **Key:** byte 0 has the number of the drink, 1 to 50, and the profile in bits 6 and 7. Byte 1 has the size: 0 small, 1 medium, 2 large.
-- **Recipe:** the key, with the strength in bits 2 to 4 and the temperature of the tea in bits 5 and 6 of byte 1. Byte 2 is the coffee of each brewing in
+- **Recipe:** the key, with the strength in bits 2 to 4 and the kind of the tea in bits 5 to 7 of byte 1. Byte 2 is the coffee of each brewing in
   ml. Byte 3 is the milk in steps of 0.5 s, or the water in steps of 5 ml.
 
 The recipe that the entities show is asked for when the drink, the size or the profile changes, and when its changed recipe does.
@@ -107,10 +107,13 @@ without a record only asks for a sign of life. Nothing is read by a timer.
 | 5, 16, 17         | water hardness, temperature of the coffee, auto-off                                  |
 | 18                | switches: bit 2 tones, bit 4 energy saving, bit 7 a water filter in the tank. A Set has only these bits |
 | 27                | radio module: bit 0 on, bit 1 remote control                                         |
-| 9000              | a byte each: active profile, active beans from 1 on or 0, brightness of the display in % |
+| 9000              | a byte each: active profile, active beans from 1 on or 0, brightness of the display in %, display: bit 0 English, bit 1 soft tones, bit 2 60 Hz (only read here), bits 3 and 4 time until it is dark, bits 5 to 7 brightness in the standby |
 | 9001-9047         | changed recipes, 0 for a free place                                                  |
 | 9048 + 6 × profile | name (4 values, UTF-8), favourites (2 values, a bit for each drink)                 |
-| 9072 + 6 × place  | name of the beans (4 values), then a byte each: dial of the grinder, temperature + 1, strength: 1 stronger, 2 weaker |
+| 9072 + 6 × place  | name of the beans (4 values), then a byte each: dial of the grinder, temperature + 1, strength: 1 stronger, 2 weaker, roast: 1 light, 2 medium, 3 dark. The last value is the good cup: time in 0.1 s (2), thickness (1), 0 |
+
+A value that a Set on its way changes is not taken from the power board, as it may be the one before. All bytes that an entity does not change
+are kept.
 
 Counters have lower numbers, see `publish_value_()` in `ecam452.cpp`.
 
@@ -129,5 +132,17 @@ messages, and `components/ecam452/display_installer.h` uses them:
 - If the display restarts in the middle, the installation begins anew, at most three times.
 - If the display does not answer for 15 s or does not restart, the installation is stored. `f5 01` then follows after the next start of the ESP32
   without a wait for the standby, because the loader listens for 500 ms.
+
+Contents that begin with `f6` are for its firmware, see its
+[documentation](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/display-module.md). `components/ecam452/display_talk.h` sends them only
+while nothing with `f5` is asked:
+
+- `f6 01` looks for a press every 2 s, and every 0.2 s while the tiles are shown. A press is done once for its number.
+- `f6 02` has the content of a tile, and `f6 03` the versions and updates, each after a change and after a restart of the display.
+- Before the restart for an update of a board an `f6 03` announces it. The update begins with its answer, or after 1 s.
+- `f6 04` to `f6 07` install the [pictures](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/display-pictures.md), see
+  `components/ecam452/picture_installer.h`. Only sectors with another check value are fetched. If one differs, the first sector of the index comes again as
+  the last one.
+- Without an answer to three requests the next one follows after 60 s, or after 5 s if the display has answered before.
 
 While remote control is set to `kein Modul` at the display, the power board drives the EN-Pin (J1A pin 7) high. The port stays open for updates.

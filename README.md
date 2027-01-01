@@ -14,6 +14,7 @@ The power board and the display board need [our own firmware](https://github.com
 
 - Board: ESP32-C6 (e.g. ESP32-C6-Zero or esp32-c6-devkitc-1)
 - Connector: J1A, 8-pin machine-pin socket, 2.54 mm pitch
+- Flash: 8 MB. The pictures of the display are not in it, the ESP32 only passes them on
 - Link: UART 2000000 8N1 at 3.3 V, and 500000 for updates of the power board
 
 | J1A pin | Signal   | ESP32-C6                 | Notes                          |
@@ -73,7 +74,9 @@ display, and checks each request.
 
 **Configuration**
 
-- `Machine:` Coffee Temperature, Auto-Off, Water Hardness, Energy Saving, Beep, Display Brightness.
+- `Machine:` Coffee Temperature, Auto-Off, Water Hardness, Energy Saving, Beep, Soft Beep, and of the display Language, Brightness, Brightness In
+  Standby and Dark After.
+- `Display Tile 1` to `6`: see [Tiles](#tiles-on-the-display).
 - `User Profile:` the active one of four profiles, and its name. Favorite Drinks lists its favourites.
 - `Recipe:` see [Recipes](#recipes).
 - `BeanAdapt:` see [Beans](#beans).
@@ -85,6 +88,9 @@ display, and checks each request.
 - Water: Water Flow, Dispensed Water, Water Left, Pump, Boiler Valve, Outlet Valve.
 - `Drink:` Coffee, Milk and Water of the running or last drink.
 - Brew unit and grinder: position, motor, Grinder, Puck Thickness and the wanted one, Last Dose in grams, Last Extraction Time.
+- Display Program: `Pictures`, or `Plain` without them. `slow` and `pull the plug once` tell that its processor has not its full clock.
+  Display With 60 Hz is turned on only at the display, after the user has seen the picture. End Display With 60 Hz takes it back, if the
+  picture cannot be read any more.
 - Mains Voltage and Frequency, Time Until Off, Last Fault, Reset Cause, Remote Control Allowed.
 - Link Errors Display and Link Errors WiFi Module: damaged messages that the power board has got since its start.
 - Lifetime counters: all drinks, coffees with milk, black coffees, each usual drink, iced coffees, cold brews, drinks to go, cups by
@@ -129,7 +135,7 @@ The machine has to be on and ready. Each program except Descale and Empty Water 
 | ------------------- | ----------------------------------------------------------------------------------------------- |
 | Rinse               | Place a vessel under the outlets                                                                |
 | Clean Milk Carafe   | Attach the milk carafe, turn its dial to Clean and place a vessel                               |
-| Descale             | Fill descaler and water into the tank, attach the water spout and place a vessel for 2 l. It takes some minutes and needs fresh water later. **It cannot be taken back: the machine goes on with it at each start until it is done** |
+| Descale             | Take the water filter out if there is one. Fill 100 ml of descaler and 1 l of water into the tank, attach the water spout and place a vessel for 2 l. Empty the vessel each time it asks for fresh water, as it has room for one tank only, and put the filter in after the first rinse. **It cannot be taken back: the machine goes on with it at each start until it is done** |
 | New Filter          | Put the filter into the tank, attach the water spout and place a vessel                         |
 | Filter Taken Out    | Nothing flows. The machine then counts the limescale as without a filter                        |
 | Empty Water Circuit | Attach the water spout and place a vessel. It asks for an empty tank later                      |
@@ -142,7 +148,7 @@ without an answer end them.
 
 1. Choose Recipe: Drink and Recipe: Size. The other entities show the recipe of the active profile: Volume is the coffee in ml, and of each
    brewing in a pot. Milk is in seconds, and Water in ml. What a drink does not have is 0 and stays so.
-2. Change Volume, Milk, Water, Intensity or Tea Temperature.
+2. Change Volume, Milk, Water, Intensity or Tea Temperature. The kind of the tea gives the temperature of its water.
 3. Recipe: Brew makes the drink as shown without storing it. Recipe: Write stores it in the power board. Recipe: Reset goes back to the recipe
    of the firmware.
 
@@ -154,7 +160,9 @@ recipes of all profiles and sizes.
 
 The power board has four places for beans. BeanAdapt: Create New takes a name of at most 16 characters, puts the beans on the first free place
 and uses them. Active Profile chooses others. While beans are active, Strength makes each drink one step stronger or weaker, and Coffee
-Temperature replaces that of the settings. Grind Setting is a note for the dial of the grinder, which only the user can turn. Delete Selected
+Temperature replaces that of the settings. Roast chooses the temperature to begin with: high for light beans, medium for medium ones and low for
+dark ones. The display has a test espresso with advice for the grinder. Time and Puck Of The Good Cup show the last one that the user has
+liked. Grind Setting is a note for the dial of the grinder, which only the user can turn. Delete Selected
 frees the place.
 
 The machine has no sensor for its beans. Beans Empty turns on only when a drink stops because the
@@ -164,6 +172,24 @@ Beans Low turns on below 50 g. Set `bean_capacity` to the grams of a full hopper
 as a refill.
 
 The ESP32 reports low beans to the power board, which warns at the display, too.
+
+### Tiles on the display
+
+The display shows up to six entities of Home Assistant after a touch in the standby. Write the name of an entity into `Display Tile 1` to
+`Display Tile 6`, such as `light.kitchen`. It works at once, without a new firmware, and is kept.
+
+- A touch switches `light`, `switch`, `cover`, `scene` and `script`. `sensor` and `binary_sensor` are only shown. Locks, alarm systems and all others
+  are refused.
+- A question mark behind the name, such as `switch.boiler?`, lets the display ask before it switches. It always asks for a `cover` that is a
+  door, a garage or a gate.
+- Name and unit are those of Home Assistant. The symbol follows its icon, for example `mdi:washing-machine`, then the device class.
+- A window or a door is open or closed, and other binary sensors have words that fit to their device class. Numbers get at most two decimals
+  below 10 and one above, with the sign of the language of the display.
+- Names have room for 24 bytes, values for 16 and units for 8.
+- **Permission:** in Home Assistant open the ESPHome integration, the options of this device, and allow it to perform actions.
+
+While Home Assistant is not connected the display shows no tiles. An entity that is not available keeps its last value, which is shown as an
+old one. The clock of the display comes from Home Assistant, too.
 
 ### Firmware of the power board
 
@@ -201,6 +227,9 @@ update:
 2. Press **Install** at "Display Firmware". It takes less than a minute, and the display stays dark meanwhile. The lights of the four keys
    show the progress from left to right, and all blink while there is no firmware. No drink can be started.
 
+The display tells before that it stays dark. It shows updates of the power board and of this ESP32, too, and its page of the information has all
+versions.
+
 The display has room for one firmware of at most 98288 bytes. The installation erases the old one first, so the display stays dark until the
 new one is complete. If the display or the ESP32 restarts meanwhile, the installation begins anew, at most three times. At the end the new
 firmware has to run for 10 s. If it crashes, install another one: the loader of the display takes it between two starts.
@@ -211,9 +240,30 @@ hurry: the ESP32 remembers the installation, and goes on with it as soon as the 
 A display without a firmware gets this one by itself, at most three times after each start of the ESP32. Power board and display are
 installed one after the other. The power board has to have the version of the messages that this component knows, so install its firmware first.
 
+### Pictures of the display
+
+The display works plainly without its pictures. They are in a file of several MB, `pictures.update`, which is beside the other files of a
+release of the firmware. Give its address in your device file, `http://` or `https://`:
+
+```yaml
+substitutions:
+  pictures_url: "http://homeassistant.local:8123/local/pictures.update"
+```
+
+This address is a file in the folder `www` of the configuration of Home Assistant. The server has to send parts of a file (`Range`).
+
+"Display Pictures" looks for a new version every 6 hours, and **Install** sends it to the display. The first time takes about 11 minutes by simulation, and the machine
+can make drinks meanwhile. While it makes one, no new connection to the server begins, so that Cancel Brew is not late. Only parts that differ
+are loaded. After a loss of the network or the supply press **Install** again: it goes on with
+what is missing. The display shows the new pictures after its next standby. It uses only those of its own version, so update its firmware first. Until the
+pictures of the new version are there it shows plain pages.
+
+"Repair Display Pictures" compares all of them with the file, also with the same version, and writes what differs. Press it if "Display Program" tells
+`Plain` or a picture is missing, although "Display Pictures" is up to date.
+
 ### Tests
 
-The messages, the connection and both installations run on a PC, too:
+The messages, the connection and all installations run on a PC, too:
 
 ```bash
 g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/installer_test.cpp -o installer_test
@@ -226,6 +276,8 @@ g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/protocol_test.cpp compon
 ./protocol_test
 g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/link_test.cpp components/ecam452/ecam452_protocol.cpp -o link_test
 ./link_test
+g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/display_talk_test.cpp components/ecam452/tiles.cpp components/ecam452/ecam452_protocol.cpp -o display_talk_test
+./display_talk_test
 ```
 
 `installer_test` also takes files of `cargo make ota` and installs them.
@@ -279,6 +331,11 @@ components/ecam452/
   firmware_update.h/.cpp   update entity of the power board
   display_installer.h      protocol of the loader of the display board
   display_update.h/.cpp    update entity of the display board
+  display_talk.h           tiles, versions and updates for the display
+  picture_installer.h      pictures for the display
+  picture_update.h/.cpp    update entity of the pictures
+  tiles.h/.cpp             content of a tile
+  home_tiles.h/.cpp        entities of Home Assistant for the tiles
   ecam452_entities.h/.cpp  select / switch / button / number / text classes
 ecam452_base.yaml          ESPHome package with all entities
 ecam452.yaml               device config to copy

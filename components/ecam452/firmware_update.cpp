@@ -38,6 +38,7 @@ void FirmwareUpdate::setup() {
   this->update_info_.title = "ECAM452 power board";
   this->update_info_.latest_version = this->version_;
   this->heard_ = millis();
+  this->parent_->set_offer(Part::POWER, parse_version(this->version_));
 }
 
 void FirmwareUpdate::dump_config() {

@@ -1,13 +1,14 @@
-"""Updates of the power board and of the display board, whose firmware is stored in the ESP."""
+"""Updates of the power board and of the display board, whose firmware is stored in the ESP, and of the pictures of the
+display, which come from the network."""
 
 from pathlib import Path
 import struct
 import zlib
 
 import esphome.codegen as cg
-from esphome.components import update
+from esphome.components import http_request, update
 import esphome.config_validation as cv
-from esphome.const import CONF_FILE, CONF_RAW_DATA_ID
+from esphome.const import CONF_FILE, CONF_RAW_DATA_ID, CONF_URL
 from esphome.core import CORE, HexInt
 
 from . import CONF_ECAM452_ID, ECAM452, ecam452_ns
@@ -17,6 +18,7 @@ DEPENDENCIES = ["ecam452"]
 CONF_BOARD = "board"
 POWER = "power"
 DISPLAY = "display"
+PICTURES = "pictures"
 
 # Files for the loaders: a head, and the firmware.
 HEAD = struct.Struct("<4s3BxII")
@@ -26,6 +28,7 @@ DEFAULT_FILES = {
 }
 
 FirmwareUpdate = ecam452_ns.class_("FirmwareUpdate", update.UpdateEntity, cg.Component)
+PictureUpdate = ecam452_ns.class_("PictureUpdate", update.UpdateEntity, cg.Component)
 DisplayUpdate = ecam452_ns.class_("DisplayUpdate", update.UpdateEntity, cg.Component)
 
 
@@ -75,6 +78,8 @@ def find_file(config):
 
 def validate_content(config):
     """Check the file while the configuration is read."""
+    if config[CONF_BOARD] == PICTURES:
+        return config
     if path := find_file(config):
         read_file(config[CONF_BOARD], path)
     return config
@@ -95,9 +100,32 @@ def schema_of(class_):
     )
 
 
+def validate_url(value):
+    """Take a URL, or an empty text for an entity that only shows the version."""
+    return value if value == "" else http_request.validate_url(value)
+
+
+PICTURES_SCHEMA = (
+    update.update_schema(PictureUpdate, device_class="firmware")
+    .extend(
+        {
+            cv.GenerateID(CONF_ECAM452_ID): cv.use_id(ECAM452),
+            cv.GenerateID(http_request.CONF_HTTP_REQUEST_ID): cv.use_id(
+                http_request.HttpRequestComponent
+            ),
+            cv.Optional(CONF_URL, default=""): validate_url,
+        }
+    )
+    .extend(cv.COMPONENT_SCHEMA)
+)
+
 CONFIG_SCHEMA = cv.All(
     cv.typed_schema(
-        {POWER: schema_of(FirmwareUpdate), DISPLAY: schema_of(DisplayUpdate)},
+        {
+            POWER: schema_of(FirmwareUpdate),
+            DISPLAY: schema_of(DisplayUpdate),
+            PICTURES: PICTURES_SCHEMA,
+        },
         key=CONF_BOARD,
         default_type=POWER,
     ),
@@ -109,6 +137,12 @@ async def to_code(config):
     var = await update.new_update(config)
     await cg.register_component(var, config)
     cg.add(var.set_parent(await cg.get_variable(config[CONF_ECAM452_ID])))
+    if config[CONF_BOARD] == PICTURES:
+        cg.add_define("USE_ECAM452_PICTURES")
+        request = await cg.get_variable(config[http_request.CONF_HTTP_REQUEST_ID])
+        if url := config[CONF_URL]:
+            cg.add(var.set_file(request, url))
+        return
     if (path := find_file(config)) is None:
         return
     version, data = read_file(config[CONF_BOARD], path)

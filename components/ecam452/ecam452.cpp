@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "esphome/core/log.h"
 
@@ -37,6 +38,11 @@ static constexpr uint8_t RESTARTS = 2;          // further restarts if the loade
 static constexpr uint32_t RESTART_MS = 3000;    // until the loader answers after a restart
 static constexpr uint32_t REPLUG_MS = 30000;    // for pulling the plug of a machine that does not answer
 static constexpr uint32_t CHECK_MS = 10000;     // until a new firmware is found after a seal without an answer
+static constexpr uint32_t ANNOUNCE_MS = 1000;   // for the display to tell of an update before it begins
+static constexpr uint32_t ENDING_MS = 60000;    // in which the display can tell what became of an update
+// Waits for the display while an update of this ESP32 stops its loop: at each step, and at the begin and the end.
+static constexpr uint32_t STEP_MS = 50;
+static constexpr uint32_t LAST_MS = 300;
 
 static const char *const NO_ANSWER = "the machine does not answer";
 
@@ -115,6 +121,9 @@ void ECAM452::setup() {
     this->bean_count_ = {};
   this->publish_beans_left_();
   this->publish_recipe_();
+#ifdef USE_OTA_STATE_LISTENER
+  ota::get_global_ota_callback()->add_global_state_listener(this);
+#endif
   publish(this->wifi_state_text_sensor_, this->wlan_disabled_ ? "Disabled" : "Enabled");
   publish(this->last_request_text_sensor_, "None");
 }
@@ -129,7 +138,7 @@ void ECAM452::set_drinks(std::initializer_list<const char *> names) {
 }
 
 void ECAM452::loop() {
-  if (this->is_installing()) {
+  if (this->install_ != Install::NONE) {
     this->run_install_();
     return;
   }
@@ -138,6 +147,7 @@ void ECAM452::loop() {
   this->update_pending_brew_();
   this->update_pending_program_();
   this->run_display_();
+  this->run_announced_();
 }
 
 // The power board raises the EN-Pin while the radio is off in the settings. React to the rising edge at once, but
@@ -221,7 +231,7 @@ void ECAM452::on_event_(Link::Event event) {
       this->on_answer_(this->link_.request(), packet.content);
       break;
     case Link::Event::DISPLAY:
-      this->display_.receive(packet.tag, packet.content.data(), packet.content.size(), millis());
+      this->on_display_(packet);
       break;
   }
 }
@@ -242,6 +252,7 @@ void ECAM452::on_greeted_() {
   this->has_recipe_ = false;
   this->send_beans_();
   this->display_.look(millis());
+  this->talk_.reset(false);
 }
 
 void ECAM452::on_lost_() {
@@ -479,6 +490,11 @@ void ECAM452::remove_filter() {
   this->tell_request("The water filter is taken out");
 }
 
+void ECAM452::end_quick_display() {
+  this->set_display_(DISPLAY_QUICK, 0);
+  this->tell_request("The display goes back to its usual picture rate");
+}
+
 void ECAM452::power_toggle() { this->run(this->state_.is_standby() ? Function::SWITCH_ON : Function::SWITCH_OFF); }
 
 // ---------------------------------------------------------------------------
@@ -509,6 +525,10 @@ void ECAM452::set_switch_(uint32_t bit, bool on) {
 
 void ECAM452::set_choice_(int place, uint8_t choice) {
   this->set_(VALUE_CHOICES, {with_byte(this->values_.get(VALUE_CHOICES), place, choice)});
+}
+
+void ECAM452::set_display_(DisplayBits bits, uint8_t value) {
+  this->set_choice_(CHOICE_DISPLAY, bits.with(byte_of(this->values_.get(VALUE_CHOICES), CHOICE_DISPLAY), value));
 }
 
 // A profile and beans have a name in four values, and two others.
@@ -542,16 +562,27 @@ void ECAM452::set_beans_name(const std::string &name) {
     this->tell_request("Beans refused: choose them first");
     return;
   }
-  this->set_shares_(first, &name, this->values_.get(first + 4), 0);
+  this->set_shares_(first, &name, this->values_.get(first + 4), this->values_.get(first + 5));
 }
 
-void ECAM452::set_beans_change_(int place, uint8_t change) {
+void ECAM452::set_beans_change_(std::initializer_list<std::pair<int, uint8_t>> changes) {
   const uint16_t first = this->beans_value_();
   if (first == 0) {
     this->tell_request("Beans refused: choose them first");
     return;
   }
-  this->set_shares_(first, nullptr, with_byte(this->values_.get(first + 4), place, change), 0);
+  uint32_t value = this->values_.get(first + 4);
+  for (const auto &[place, change] : changes)
+    value = with_byte(value, place, change);
+  this->set_shares_(first, nullptr, value, this->values_.get(first + 5));
+}
+
+void ECAM452::set_beans_roast(uint8_t roast) {
+  if (roast == 0) {
+    this->set_beans_change_({{BEANS_ROAST, roast}});
+  } else if (roast < ROASTS) {
+    this->set_beans_change_({{BEANS_ROAST, roast}, {BEANS_TEMPERATURE, ROAST_TEMPERATURES[roast]}});
+  }
 }
 
 void ECAM452::create_beans(const std::string &name) {
@@ -657,8 +688,11 @@ void ECAM452::on_state_(const MachineState &p) {
     ESP_LOGI(TAG, "The hopper was filled up at the display");
     this->beans_refilled();
   }
-  if (is_first || p.display != before.display)
+  if (is_first || p.display != before.display) {
     this->display_.look(millis(), p.display == DisplayBoard::LOADER ? DISPLAY_LOADER_MS : 0);
+    this->talk_.reset(!is_first);
+    this->new_pictures_ = 0;
+  }
 
   // Each change in words.
   if (is_first || p.function != before.function || p.drink != before.drink) {
@@ -814,7 +848,10 @@ void ECAM452::send_beans_() { this->ask_(Kind::BEANS, {static_cast<uint8_t>(this
 // ---------------------------------------------------------------------------
 
 void ECAM452::on_values_(const std::vector<uint8_t> &content) {
-  const std::vector<Value> values = parse_values(content);
+  std::vector<Value> values = parse_values(content);
+  values.erase(std::remove_if(values.begin(), values.end(),
+                              [this](const Value &value) { return this->link_.is_setting(value.number); }),
+               values.end());
   bool is_recipe_changed = false;
   for (const Value &value : values) {
     if (value.number >= VALUE_RECIPES && value.number < VALUE_PROFILES) {
@@ -953,6 +990,12 @@ void ECAM452::publish_choices_() {
   publish(this->profile_select_, this->profile_(), "Profile");
   publish(this->beanadapt_select_, byte_of(choices, CHOICE_BEANS), "Beans");
   publish(this->brightness_number_, brightness == 0 ? 100 : brightness, "Brightness of the display");
+  const uint8_t display = byte_of(choices, CHOICE_DISPLAY);
+  publish(this->language_select_, DISPLAY_LANGUAGE.get(display), "Language of the display");
+  publish(this->soft_tones_switch_, DISPLAY_SOFT.get(display) != 0, "Soft tones");
+  publish(this->dark_after_select_, DISPLAY_DARK.get(display), "Time until the display is dark");
+  publish(this->standby_brightness_select_, DISPLAY_DIM.get(display), "Brightness in the standby");
+  publish(this->quick_display_binary_sensor_, DISPLAY_QUICK.get(display) != 0);
   this->publish_profile_();
   this->publish_beans_();
 }
@@ -993,9 +1036,14 @@ void ECAM452::publish_beans_() {
   // Without beans nothing is changed.
   const uint32_t changes = first == 0 ? 0 : this->values_.get(first + 4);
   publish(this->beanadapt_name_text_, first == 0 ? "" : name_text(this->values_.get_all<4>(first)), "Name of the beans");
-  publish(this->bean_grind_number_, byte_of(changes, 0), "Grinder for these beans");
-  publish(this->bean_temperature_select_, byte_of(changes, 1), "Coffee temperature of these beans");
-  publish(this->bean_strength_select_, byte_of(changes, 2), "Strength of these beans");
+  publish(this->bean_grind_number_, byte_of(changes, BEANS_DIAL), "Grinder for these beans");
+  publish(this->bean_temperature_select_, byte_of(changes, BEANS_TEMPERATURE), "Coffee temperature of these beans");
+  publish(this->bean_strength_select_, byte_of(changes, BEANS_STRENGTH), "Strength of these beans");
+  publish(this->bean_roast_select_, byte_of(changes, BEANS_ROAST), "Roast of these beans");
+  // Time of the coffee in 0.1 s, and its thickness. Both are 0 without a good cup.
+  const uint32_t cup = first == 0 ? 0 : this->values_.get(first + 5);
+  publish_change(this->good_cup_time_sensor_, (cup & 0xFFFF) / 10.0f);
+  publish_change(this->good_cup_thickness_sensor_, byte_of(cup, 2));
 }
 
 void ECAM452::publish_recipe_() {
@@ -1041,7 +1089,7 @@ bool ECAM452::install(const uint8_t *file, size_t length) {
   if (is_silent) {
     this->begin_loader_(REPLUG_MS);
   } else {
-    this->begin_restart_();
+    this->announce_(Part::POWER);
   }
   return true;
 }
@@ -1082,6 +1130,7 @@ void ECAM452::begin_loader_(uint32_t patience) {
 
 void ECAM452::run_install_() {
   const uint32_t now = millis();
+  this->pictures_.hold(now);
   // The answer ends these steps, see on_answer_(), on_failed_() and on_greeted_().
   if (this->install_ != Install::RUNNING) {
     this->run_link_();
@@ -1141,6 +1190,7 @@ void ECAM452::end_install_(const char *error) {
   } else {
     ESP_LOGE(TAG, "Installation failed: %s", error);
   }
+  this->tell_ending_(Part::POWER, error == nullptr ? Stage::DONE : Stage::FAILED);
   if (this->install_ == Install::RUNNING)
     this->link_.seek(millis());
   this->install_ = Install::NONE;
@@ -1152,7 +1202,7 @@ void ECAM452::end_install_(const char *error) {
 // ---------------------------------------------------------------------------
 
 bool ECAM452::may_ask_display_() const {
-  return !this->is_installing() && !this->link_.is_silent() && this->has_state_ && this->link_.is_known();
+  return this->install_ == Install::NONE && !this->link_.is_silent() && this->has_state_ && this->link_.is_known();
 }
 
 bool ECAM452::install_display(const uint8_t *file, size_t length) {
@@ -1176,14 +1226,15 @@ bool ECAM452::install_display(const uint8_t *file, size_t length) {
   }
   ESP_LOGI(TAG, "Installing a firmware on the display board");
   this->display_order_.begin();
-  this->begin_display_(file, length);
+  this->display_file_ = file;
+  this->display_length_ = length;
+  this->announce_(Part::DISPLAY);
   return true;
 }
 
 void ECAM452::begin_display_(const uint8_t *file, size_t length) {
   this->pending_brew_.content.clear();
   this->display_.begin(file, length, millis());
-  this->fast_loop_.start();
 }
 
 bool ECAM452::is_display_waiting() const {
@@ -1208,21 +1259,32 @@ void ECAM452::remember_display_() {
   global_preferences->sync();
 }
 
+void ECAM452::send_display_(uint8_t tag, const std::vector<uint8_t> &content) {
+  this->write_array(encode_packet({static_cast<uint8_t>(Kind::DISPLAY), tag, content}));
+}
+
+void ECAM452::on_display_(const Packet &packet) {
+  const std::vector<uint8_t> &content = packet.content;
+  if (this->talk_.is_open() && packet.tag == this->talk_tag_) {
+    this->talk_.receive(content.data(), content.size(), millis(), this->pictures_);
+  } else {
+    this->display_.receive(packet.tag, content.data(), content.size(), millis());
+  }
+}
+
 // The answer of this loop was handled already, so its next block follows at once.
 void ECAM452::run_display_() {
-  const uint32_t now = millis();
   const std::vector<uint8_t> content =
-      this->display_.poll(now, {this->may_ask_display_(), this->has_state_ && this->state_.is_standby()});
-  if (!content.empty()) {
-    const std::vector<uint8_t> bytes =
-        encode_packet({static_cast<uint8_t>(Kind::DISPLAY), this->display_.tag(), content});
-    this->write_array(bytes.data(), bytes.size());
-  }
+      this->display_.poll(millis(), {this->may_ask_display_(), this->has_state_ && this->state_.is_standby()});
+  if (!content.empty())
+    this->send_display_(this->display_.tag(), content);
   this->display_order_.follow(this->display_.state());
   if (this->display_.state() >= DisplayInstaller::State::DONE)
     this->end_display_();
   // The request goes first, because the loader waits only for a moment.
   this->remember_display_();
+  this->run_talk_();
+  this->fast_loop_.set(this->display_.is_running() || this->pictures_.is_running());
 }
 
 void ECAM452::end_display_() {
@@ -1254,9 +1316,10 @@ void ECAM452::end_display_() {
       error = "the display does not answer after its start";
       break;
   }
-  this->fast_loop_.stop();
   this->display_.end(millis());
+  this->talk_.reset(true);
   if (this->display_order_.resumes() == 0) {
+    this->tell_ending_(Part::DISPLAY, error == nullptr ? Stage::DONE : Stage::FAILED);
     this->tell_request(error == nullptr ? "Display update done" : std::string("Display update failed: ") + error);
   } else if (state == DisplayInstaller::State::FORBIDDEN) {
     this->tell_request("Display update waits: turn the machine off");
@@ -1265,5 +1328,149 @@ void ECAM452::end_display_() {
                        ". Pull the plug of the machine and put it in again");
   }
 }
+
+// ---------------------------------------------------------------------------
+// Talk with the firmware of the display board
+// ---------------------------------------------------------------------------
+
+void ECAM452::run_talk_() {
+  const uint32_t now = millis();
+  // A connection of the network can stop the loop for seconds, and the loader listens only for a moment.
+  if (this->display_.is_running()) {
+    this->pictures_.hold(now);
+  } else {
+    this->pictures_.loop(now, this->may_connect());
+  }
+  this->talk_.set_news(this->news_());
+  const bool may_ask = this->may_ask_display_() && this->display_.is_idle() &&
+                       this->display_.program() == DisplayInstaller::Program::FIRMWARE;
+  const std::vector<uint8_t> content =
+      this->talk_.poll(now, {may_ask, this->is_linked_, this->time_()}, this->pictures_);
+  if (!content.empty()) {
+    this->talk_tag_ = this->display_.take_tag();
+    this->send_display_(this->talk_tag_, content);
+  }
+  if (this->pictures_.state() >= PictureInstaller::State::DONE)
+    this->end_pictures_();
+  if (!this->talk_.is_present())
+    return;
+  const Glance &glance = this->talk_.glance();
+  const std::string program = glance.program == Glance::Program::SURFACE        ? "Pictures"
+                              : glance.program == Glance::Program::SLOW_SURFACE ? "Pictures, slow"
+                                                                                : "Plain";
+  publish(this->display_program_text_sensor_, program + (glance.needs_plug ? ", pull the plug once" : ""));
+}
+
+std::array<uint8_t, 5> ECAM452::time_() const {
+#ifdef USE_TIME
+  if (this->clock_ != nullptr) {
+    const ESPTime time = this->clock_->now();
+    if (time.is_valid()) {
+      const uint16_t minutes = time.hour * 60 + time.minute;
+      // Here Sunday is the first day, and for the display Monday is.
+      return {byte_of(minutes, 0), byte_of(minutes, 1), static_cast<uint8_t>((time.day_of_week + 5) % 7),
+              time.day_of_month, time.month};
+    }
+  }
+#endif
+  return DisplayTalk::NO_CLOCK;
+}
+
+News ECAM452::news_() const {
+  const uint32_t running[PARTS] = {
+#ifdef ESPHOME_PROJECT_VERSION
+      parse_version(ESPHOME_PROJECT_VERSION),
+#else
+      0,
+#endif
+      parse_version(this->link_.firmware().c_str()), parse_version(this->display_.version().c_str()),
+      this->get_pictures_version()};
+  News news;
+  for (size_t i = 0; i < PARTS; i++) {
+    const Part part = static_cast<Part>(i);
+    NewsItem &item = news[i];
+    item.running = running[i];
+    item.offered = this->offers_[i];
+    if (this->announced_ == part) {
+      item.stage = Stage::ANNOUNCED;
+    } else if (part == Part::MODULE && this->module_percent_ >= 0) {
+      item.stage = Stage::RUNNING;
+      item.percent = this->module_percent_;
+    } else if (part == Part::PICTURES && this->pictures_.is_running()) {
+      item.stage = Stage::RUNNING;
+      item.percent = static_cast<uint8_t>(this->pictures_.progress());
+    } else if (this->endings_[i].stage != Stage::NONE && millis() - this->endings_[i].since < ENDING_MS) {
+      item.stage = this->endings_[i].stage;
+    } else if (item.offered != 0 && item.running != item.offered && (item.running != 0 || part == Part::PICTURES)) {
+      item.stage = Stage::WAITING;
+    }
+  }
+  return news;
+}
+
+void ECAM452::tell_ending_(Part part, Stage stage) { this->endings_[static_cast<size_t>(part)] = {stage, millis()}; }
+
+void ECAM452::announce_(Part part) {
+  this->announced_ = part;
+  this->announced_ms_ = millis();
+}
+
+// The screen of a board that restarts would tell a fault. A display that does not know these messages gets no news.
+void ECAM452::run_announced_() {
+  if (!this->announced_.has_value() || (this->talk_.is_present() && !this->talk_.is_told() &&
+                                        millis() - this->announced_ms_ < ANNOUNCE_MS))
+    return;
+  const Part part = *this->announced_;
+  this->announced_.reset();
+  if (part == Part::POWER) {
+    this->begin_restart_();
+  } else {
+    this->begin_display_(this->display_file_, this->display_length_);
+  }
+}
+
+bool ECAM452::install_pictures(PictureSource *source) {
+  if (this->pictures_.is_running())
+    return false;
+  const char *reason = this->refusal_();
+  if (reason == nullptr && !this->talk_.is_present())
+    reason = "the display does not take pictures. Update its firmware first";
+  if (reason != nullptr) {
+    this->tell_request(std::string("Pictures refused: ") + reason);
+    return false;
+  }
+  ESP_LOGI(TAG, "Installing the pictures of the display");
+  this->pictures_.begin(source, parse_version(this->display_.version().c_str()), millis());
+  return true;
+}
+
+void ECAM452::end_pictures_() {
+  const char *error = this->pictures_.error();
+  if (error == nullptr)
+    this->new_pictures_ = this->pictures_.version();
+  this->tell_ending_(Part::PICTURES, error == nullptr ? Stage::DONE : Stage::FAILED);
+  this->pictures_.end();
+  this->tell_request(error == nullptr ? std::string("Pictures installed, the display shows them after its next standby")
+                                      : std::string("Pictures failed: ") + error);
+}
+
+#ifdef USE_OTA_STATE_LISTENER
+// The update stops the loop, so the display gets its news from here.
+void ECAM452::on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *component) {
+  const bool is_running = state == ota::OTA_STARTED || state == ota::OTA_IN_PROGRESS;
+  this->module_percent_ = is_running ? static_cast<int>(progress) : -1;
+  if (!is_running)
+    this->tell_ending_(Part::MODULE, state == ota::OTA_COMPLETED ? Stage::DONE : Stage::FAILED);
+  if (this->install_ != Install::NONE)
+    return;
+  const uint32_t since = millis();
+  const uint32_t limit = state == ota::OTA_IN_PROGRESS ? STEP_MS : LAST_MS;
+  do {
+    this->run_link_();
+    this->run_display_();
+    delay(1);
+  } while (this->talk_.is_present() && !this->talk_.is_told() && millis() - since < limit);
+}
+#endif
 
 }  // namespace esphome::ecam452

@@ -23,6 +23,7 @@
 #include "installer.h"
 #include "packet.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -102,6 +103,15 @@ class Link {
       return false;
     this->requests_.push_back(std::move(request));
     return true;
+  }
+  // Whether a request on its way sets the value with this number, so that what the power board tells is an old one.
+  bool is_setting(uint16_t number) const {
+    return std::any_of(this->requests_.begin(), this->requests_.end(), [number](const Request &request) {
+      if (request.kind != Kind::SET || request.content.size() < 2)
+        return false;
+      const uint16_t first = le16(request.content.data());
+      return number >= first && number - first < static_cast<int>((request.content.size() - 2) / 4);
+    });
   }
   // Take a request that was not answered.
   bool take_failed(Request &out) {

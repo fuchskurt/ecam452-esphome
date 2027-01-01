@@ -171,13 +171,13 @@ bool Recipe::parse(const uint8_t *data, size_t length, Recipe &out) {
     return false;
   out.key = {(uint8_t) (data[0] & 0x3F), (uint8_t) (data[0] >> 6), (uint8_t) (data[1] & 0x03)};
   out.strength = data[1] >> 2 & 0x07;
-  out.tea = data[1] >> 5 & 0x03;
+  out.tea = data[1] >> 5 & 0x07;
   out.coffee = data[2];
   out.extra = data[3];
   return out.key.drink >= 1 && out.key.drink <= DRINKS;
 }
 
-std::array<uint32_t, 4> name_values(const std::string &name) {
+std::string clean_text(const std::string &name, size_t most) {
   std::string text;
   for (size_t i = 0; i < name.size();) {
     const uint8_t first = name[i];
@@ -189,10 +189,15 @@ std::array<uint32_t, 4> name_values(const std::string &name) {
                             (first == 0xC2 && character.size() == 2 && (uint8_t) character[1] < 0xA0);
     if (is_control)
       continue;
-    if (text.size() + character.size() > NAME_LENGTH)
+    if (text.size() + character.size() > most)
       break;
     text += character;
   }
+  return text;
+}
+
+std::array<uint32_t, 4> name_values(const std::string &name) {
+  const std::string text = clean_text(name, NAME_LENGTH);
   std::array<uint32_t, 4> values{};
   for (size_t i = 0; i < text.size(); i++)
     values[i / 4] |= (uint32_t) (uint8_t) text[i] << (8 * (i % 4));
@@ -260,12 +265,18 @@ static const char *confirm_text(const MachineState &state) {
 
 // The function decides, as the display does.
 const char *question_text(const MachineState &state) {
-  const bool is_rinsed = state.function == Function::DESCALE || state.function == Function::FILLING;
   switch (state.question) {
     case 0:
       return "Nothing";
     case 2:
-      if (is_rinsed)
+      if (state.function == Function::DESCALE) {
+        // The vessel has room for one tank, and the filter comes back after the first rinse.
+        return state.progress > 50
+                   ? "Empty the vessel and put it back. Rinse the tank, put the water filter in if there is one, and fill "
+                     "the tank with fresh water, then confirm"
+                   : "Empty the vessel and put it back. Rinse the tank and fill it with fresh water, then confirm";
+      }
+      if (state.function == Function::FILLING)
         return "Rinse the tank and fill it with fresh water, then confirm";
       return state.function == Function::CHANGE_FILTER ? "Fill the tank, then confirm"
                                                        : "Fill the tank, the program goes on by itself";
@@ -328,7 +339,8 @@ const char *program_text(Function function) {
 const char *preparation_text(Function function) {
   switch (function) {
     case Function::DESCALE:
-      return "Fill descaler and water into the tank, attach the water spout and place a vessel for 2 l, then confirm";
+      return "Take the water filter out if there is one, fill 100 ml of descaler and 1 l of water into the tank, attach "
+             "the water spout and place a vessel for 2 l, then confirm";
     case Function::EMPTY:
       return "Attach the water spout and place a vessel, then confirm";
     default:

@@ -159,6 +159,13 @@ class DisplayInstaller {
 
   // Tag of the last request.
   uint8_t tag() const { return this->tag_; }
+  // Whether nothing is asked, so that another request can go to the display.
+  bool is_idle() const { return this->state_ == State::WATCHING && !this->is_looking_; }
+  // Get a tag for it. Both kinds of requests count with the same numbers, so an answer fits only its own one.
+  uint8_t take_tag() {
+    this->tag_ = this->tag_ == 0xFF ? 1 : this->tag_ + 1;
+    return this->tag_;
+  }
 
   // Content of the request that is due now, or nothing. It is sent with tag().
   std::vector<uint8_t> poll(uint32_t now, const Permit &permit) {
@@ -188,7 +195,7 @@ class DisplayInstaller {
       this->state_ = State::FORBIDDEN;
       return {};
     }
-    this->tag_ = this->tag_ == 0xFF ? 1 : this->tag_ + 1;
+    this->take_tag();
     this->tries_ = std::min<uint8_t>(this->tries_ + 1, LATE);
     this->is_open_ = true;
     this->last_ms_ = now;

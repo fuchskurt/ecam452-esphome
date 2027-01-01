@@ -1,6 +1,7 @@
 # Defaults, the device file can set them, too.
 substitutions:
   bean_capacity: "420" # g of beans in a full hopper
+  pictures_url: "" # file with the pictures of the display, empty for none
 
 external_components:
   - source:
@@ -13,6 +14,10 @@ external_components:
 esphome:
   name: ${device_name}
   friendly_name: ${friendly_name}
+  # The display shows this version.
+  project:
+    name: fuchskurt.ecam452
+    version: "0.4.0"
 
 logger:
   baud_rate: 0
@@ -24,8 +29,20 @@ uart:
   baud_rate: 2000000
   rx_buffer_size: 2048
 
+time:
+  - platform: homeassistant
+    id: home_time
+
+http_request:
+  # The power board counts as lost after 5 s.
+  timeout: 4s
+  # A release has addresses with many characters.
+  buffer_size_rx: 4096
+  buffer_size_tx: 2048
+
 ecam452:
   id: ecam
+  time_id: home_time
   bean_capacity: ${bean_capacity}
   uart_id: stm32_uart
   wlan_disable_pin:
@@ -40,6 +57,11 @@ update:
     board: display
     id: display_update
     name: "Display Firmware"
+  - platform: ecam452
+    board: pictures
+    id: pictures_update
+    name: "Display Pictures"
+    url: ${pictures_url}
 
 binary_sensor:
   - platform: ecam452
@@ -63,6 +85,8 @@ binary_sensor:
       name: "Waiting For You"
     remote_control:
       name: "Remote Control Allowed"
+    quick_display:
+      name: "Display With 60 Hz"
     heater:
       name: "Heater"
     pump:
@@ -194,6 +218,10 @@ sensor:
       name: "Last Dose"
     last_extraction_time:
       name: "Last Extraction Time"
+    good_cup_time:
+      name: "BeanAdapt: Time Of The Good Cup"
+    good_cup_thickness:
+      name: "BeanAdapt: Puck Of The Good Cup"
     drink_coffee:
       name: "Drink: Coffee"
     drink_milk:
@@ -231,6 +259,8 @@ text_sensor:
       name: "Waiting For"
     favorites:
       name: "Favorite Drinks"
+    display_program:
+      name: "Display Program"
     serial:
       name: "Machine Serial"
     wifi_state:
@@ -264,6 +294,14 @@ select:
       name: "BeanAdapt: Coffee Temperature"
     bean_strength:
       name: "BeanAdapt: Strength"
+    bean_roast:
+      name: "BeanAdapt: Roast"
+    language:
+      name: "Machine: Display Language"
+    dark_after:
+      name: "Machine: Display Dark After"
+    standby_brightness:
+      name: "Machine: Display Brightness In Standby"
 
 switch:
   - platform: ecam452
@@ -273,6 +311,8 @@ switch:
       name: "Machine: Energy Saving"
     beep:
       name: "Machine: Beep"
+    soft_tones:
+      name: "Machine: Soft Beep"
     favorite:
       name: "Recipe: Favorite"
 
@@ -301,6 +341,18 @@ text:
       name: "BeanAdapt: Rename Selected"
     beanadapt_create:
       name: "BeanAdapt: Create New"
+    tile_1:
+      name: "Display Tile 1"
+    tile_2:
+      name: "Display Tile 2"
+    tile_3:
+      name: "Display Tile 3"
+    tile_4:
+      name: "Display Tile 4"
+    tile_5:
+      name: "Display Tile 5"
+    tile_6:
+      name: "Display Tile 6"
 
 button:
   - platform: ecam452
@@ -324,6 +376,21 @@ button:
     action: beans_refilled
     name: "Beans Refilled"
     icon: mdi:seed-plus
+  # Takes the 60 pictures per second back, if the display cannot be read with them.
+  - platform: ecam452
+    action: end_quick_display
+    name: "End Display With 60 Hz"
+    icon: mdi:monitor-off
+    entity_category: config
+  # Compares the pictures of the display with the file, also with the same version, and writes what differs.
+  - platform: template
+    name: "Repair Display Pictures"
+    icon: mdi:image-refresh
+    entity_category: config
+    on_press:
+      - update.perform:
+          id: pictures_update
+          force_update: true
 
   # Programs
 

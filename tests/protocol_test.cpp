@@ -62,6 +62,8 @@ static void test_recipes() {
   CHECK(!Recipe::parse(unknown.data(), 4, read));
   const Recipe tea{{DRINK_TEA, 0, 1}, 0, 30, 0, 3};
   CHECK(tea.bytes() == Bytes({18, 0x61, 0, 30}));
+  const Bytes mint{18, 0xE1, 0, 30};
+  CHECK(Recipe::parse(mint.data(), 4, read) && read.tea == 7 && read.bytes() == mint);
   // A changed recipe belongs to one drink, profile and size.
   CHECK(recipe.key.is_in(le32(bytes.data())));
   CHECK(!Key({8, 2, 1}).is_in(le32(bytes.data())) && !Key({8, 1, 2}).is_in(le32(bytes.data())));
@@ -100,6 +102,14 @@ static void test_values() {
   CHECK(with_byte(0x01020304, 1, 9) == 0x01020904 && byte_of(0x01020904, 1) == 9);
 }
 
+static void test_display_bits() {
+  // English, soft tones, 60 Hz, 5 min and 20 %.
+  CHECK(DISPLAY_LANGUAGE.get(0x77) == 1 && DISPLAY_SOFT.get(0x77) == 1 && DISPLAY_QUICK.get(0x77) == 1);
+  CHECK(DISPLAY_DARK.get(0x77) == 2 && DISPLAY_DIM.get(0x77) == 3);
+  CHECK(DISPLAY_LANGUAGE.with(0x77, 0) == 0x76 && DISPLAY_DIM.with(0x77, 7) == 0xF7 && DISPLAY_DARK.with(0, 3) == 0x18);
+  CHECK(DISPLAY_SOFT.with(0xFF, 0) == 0xFD && DISPLAY_LANGUAGE.with(0, 3) == 1);
+}
+
 static void test_texts() {
   CHECK(std::string(step_text(0)) == "None" && std::string(step_text(14)) == "Saving");
   CHECK(std::string(step_text(15)) == "Unknown");
@@ -119,7 +129,11 @@ static void test_questions() {
   };
   CHECK(text(Function::READY, 0) == "Nothing");
   CHECK(text(Function::DRINK, 2) == "Fill the tank, the program goes on by itself");
-  CHECK(text(Function::DESCALE, 2).find("Rinse the tank") == 0);
+  CHECK(text(Function::DESCALE, 2).find("Empty the vessel") == 0);
+  CHECK(text(Function::DESCALE, 2).find("water filter") == std::string::npos);
+  state.progress = 76;
+  CHECK(text(Function::DESCALE, 2).find("water filter") != std::string::npos);
+  state.progress = 0;
   CHECK(text(Function::DESCALE, 9) == "Attach the water spout");
   state.drink = 8;
   CHECK(text(Function::DRINK, 9) == "Attach the milk carafe again");
@@ -176,6 +190,7 @@ int main() {
   test_recipes();
   test_names();
   test_values();
+  test_display_bits();
   test_texts();
   test_questions();
   test_refills();

@@ -98,7 +98,7 @@ static constexpr uint16_t VALUE_FILTER = 30;
 static constexpr uint16_t VALUE_FAULT = 60;
 static constexpr uint16_t VALUE_SERIAL = 500;
 static constexpr uint16_t VALUE_GROUND = 8001;
-static constexpr uint16_t VALUE_CHOICES = 9000;  // active profile, active beans, brightness: a byte each
+static constexpr uint16_t VALUE_CHOICES = 9000;  // active profile, active beans, brightness, display: a byte each
 static constexpr uint16_t VALUE_RECIPES = 9001;
 static constexpr uint16_t VALUE_PROFILES = 9048;
 static constexpr uint16_t VALUE_BEANS = 9072;
@@ -112,6 +112,25 @@ static constexpr uint32_t SWITCH_FILTER = 0x80;
 // Bits that a request sets.
 static constexpr uint32_t SWITCHES = SWITCH_TONES | SWITCH_SAVING | SWITCH_FILTER;
 static constexpr uint32_t RADIO_REMOTE = 0x02;
+// Roast of beans, and the temperature of the coffee plus 1 that it begins with: light ones hot, dark ones cool.
+static constexpr uint8_t ROASTS = 4;
+static constexpr uint8_t ROAST_TEMPERATURES[ROASTS] = {0, 3, 2, 1};
+
+// What the user wants of the display, byte 3 of VALUE_CHOICES.
+struct DisplayBits {
+  uint8_t place;
+  uint8_t mask;
+
+  uint8_t get(uint8_t byte) const { return byte >> this->place & this->mask; }
+  uint8_t with(uint8_t byte, uint8_t value) const {
+    return static_cast<uint8_t>((byte & ~(this->mask << this->place)) | (value & this->mask) << this->place);
+  }
+};
+static constexpr DisplayBits DISPLAY_LANGUAGE{0, 1};  // 1 for English
+static constexpr DisplayBits DISPLAY_SOFT{1, 1};      // tones
+static constexpr DisplayBits DISPLAY_QUICK{2, 1};     // 60 pictures per second, which only the display sets
+static constexpr DisplayBits DISPLAY_DARK{3, 3};      // time until it is dark
+static constexpr DisplayBits DISPLAY_DIM{5, 7};       // brightness in the standby
 
 // Flow meter pulses: 17 for 8 ml with the pump at full power, 9 for 1 ml with steam, and 0.4 ml as the mean of all.
 static constexpr float ML_PER_PULSE = 8.0f / 17.0f;
@@ -163,7 +182,7 @@ struct Recipe {
   uint8_t coffee{0};    // ml of each brewing
   uint8_t extra{0};     // milk in steps of 0.5 s, or water in steps of 5 ml
   uint8_t strength{0};  // 0 without beans, 1 to 5, and 6 for a double one
-  uint8_t tea{0};       // temperature
+  uint8_t tea{0};       // kind
 
   std::vector<uint8_t> bytes() const;
   // False for a content that is too short or has an unknown drink.
@@ -172,7 +191,9 @@ struct Recipe {
 
 // Names have at most 16 bytes of UTF-8 in four values.
 static constexpr size_t NAME_LENGTH = 16;
-// A longer name is cut behind a whole character, and control characters are left out.
+// A text of at most `most` bytes of UTF-8. A longer one is cut behind a whole character, and control characters are
+// left out.
+std::string clean_text(const std::string &text, size_t most);
 std::array<uint32_t, 4> name_values(const std::string &name);
 std::string name_text(const std::array<uint32_t, 4> &values);
 // The serial number has the first byte of each value highest.
