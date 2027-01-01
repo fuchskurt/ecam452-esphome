@@ -117,13 +117,20 @@ class Link {
     std::vector<uint8_t> out;
     if (!this->is_silent_ && now - this->heard_ms_ >= SILENT_MS)
       this->seek(now);
-    if (this->is_silent_) {
+    // A firmware that only answers to a restart can be replaced, too.
+    const bool is_restarting =
+        !this->is_silent_ && !this->requests_.empty() && this->requests_.front().kind == Kind::RESTART;
+    // A packet can come just before the change of the rate, so the search goes on until the answer to a Hello.
+    if (this->messages_ == 0 && !is_restarting) {
       if (this->has_window_ && now - this->hello_ms_ < WINDOW_MS)
         return out;
-      this->baud_ = this->has_window_ && this->baud_ == FAST_BAUD ? SLOW_BAUD : FAST_BAUD;
+      if (!this->has_heard_) {
+        this->baud_ = this->has_window_ && this->baud_ == FAST_BAUD ? SLOW_BAUD : FAST_BAUD;
+        this->parser_.reset();
+      }
+      this->has_heard_ = false;
       this->has_window_ = true;
-      this->parser_.reset();
-      if (this->baud_ != SLOW_BAUD || now - this->look_ms_ < LOOK_MS) {
+      if (this->baud_ != SLOW_BAUD || !this->is_silent_ || now - this->look_ms_ < LOOK_MS) {
         this->say_hello_(out, now);
         return out;
       }
@@ -132,9 +139,9 @@ class Link {
       this->hello_ms_ = now;
       return Installer::frame('H', 0, {});
     }
+    if (this->messages_ == 0)
+      this->baud_ = this->heard_baud_;
     out.swap(this->acknowledgements_);
-    // A firmware that only answers to a restart can be replaced, too.
-    const bool is_restarting = !this->requests_.empty() && this->requests_.front().kind == Kind::RESTART;
     if (this->needs_hello_ && !is_restarting) {
       if (now - this->hello_ms_ >= HELLO_MS)
         this->say_hello_(out, now);
@@ -152,9 +159,12 @@ class Link {
     if (!this->parser_.receive(byte, this->packet_))
       return Event::NONE;
     // The loader of the display listens only for a moment after the start, so the Hello follows at once.
-    if (this->is_silent_)
+    if (this->is_silent_) {
       this->hello_ms_ = now - HELLO_MS;
+      this->has_heard_ = true;
+    }
     this->heard_ms_ = now;
+    this->heard_baud_ = this->baud_;
     this->is_silent_ = false;
     this->is_empty_ = false;
     return this->on_packet_();
@@ -162,8 +172,9 @@ class Link {
 
  protected:
   static constexpr uint32_t HELLO_MS = 1000;
-  // Time at each rate of the search. An answer takes some ms.
-  static constexpr uint32_t WINDOW_MS = 150;
+  // Time at each rate of the search. An answer takes some ms, and both rates together have to leave most of the 500 ms
+  // of the loader of the display.
+  static constexpr uint32_t WINDOW_MS = 60;
   // The power board sends its state every second.
   static constexpr uint32_t SILENT_MS = 5000;
   // Longer than the 5 s that a loader with a firmware waits.
@@ -265,6 +276,7 @@ class Link {
   std::vector<uint8_t> acknowledgements_;
   std::string firmware_;
   uint32_t baud_{FAST_BAUD};
+  uint32_t heard_baud_{FAST_BAUD};  // that of the last packet
   uint32_t heard_ms_{0};
   uint32_t hello_ms_{0};
   uint32_t look_ms_{0};
@@ -275,6 +287,7 @@ class Link {
   uint8_t reset_cause_{0};
   bool is_silent_{true};
   bool has_window_{false};  // a Hello was sent at the present rate
+  bool has_heard_{false};   // the present rate has ended the silence
   bool needs_hello_{true};
   bool is_empty_{false};
 };

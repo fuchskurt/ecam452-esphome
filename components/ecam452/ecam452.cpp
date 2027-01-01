@@ -108,6 +108,7 @@ void ECAM452::setup() {
   if (!this->display_pref_.load(&this->display_stored_))
     this->display_stored_ = 0;
   this->display_order_.load(this->display_stored_);
+  this->link_.seek(millis());
   this->display_.set_tag(static_cast<uint8_t>(random_uint32()));
   this->bean_count_pref_ = global_preferences->make_preference<BeanCount>(0xECA45205);
   if (!this->bean_count_pref_.load(&this->bean_count_))

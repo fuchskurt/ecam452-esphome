@@ -36,6 +36,7 @@ class Board {
   uint8_t version{3};
   bool is_on{true};
   bool is_loader{false};  // without a firmware
+  bool is_dumb{false};    // it answers no Hello
   bool has_greeted{false};
   std::map<uint16_t, uint32_t> values;
   std::deque<uint16_t> changed;
@@ -122,6 +123,8 @@ class Board {
       return;
     }
     Bytes answer{0};
+    if (packet.kind == 1 && this->is_dumb)
+      return;
     if (packet.kind == 1) {
       this->hellos++;
       this->has_greeted = true;
@@ -221,6 +224,19 @@ static void test_search() {
   }
 }
 
+static void test_late_packet() {
+  scenario = "a packet that came just before the change of the rate";
+  Bench bench;
+  bench.board.is_on = false;
+  while (bench.link.baud() != Link::SLOW_BAUD)
+    bench.run(7);
+  for (const uint8_t byte : encode_packet({KIND_STATE, 0, Bytes(44)}))
+    bench.link.receive(byte, bench.now);
+  bench.board.is_on = true;
+  bench.run(200);
+  CHECK(bench.link.is_known() && bench.link.baud() == Link::FAST_BAUD);
+}
+
 static void test_other_version() {
   for (const uint8_t version : {2, 4}) {
     scenario = "a firmware with other messages";
@@ -235,6 +251,17 @@ static void test_other_version() {
     bench.run(100);
     CHECK(bench.board.restarts == 1 && bench.count(Event::ANSWER) == 1);
     CHECK(bench.board.kinds == Bytes({1, 2}));
+  }
+  for (const uint32_t baud : {Link::FAST_BAUD, Link::SLOW_BAUD}) {
+    scenario = "a firmware that answers no Hello can be replaced";
+    Bench bench;
+    bench.board.baud = baud;
+    bench.board.is_dumb = true;
+    bench.run(3000);
+    CHECK(!bench.link.is_silent() && bench.link.messages() == 0);
+    CHECK(bench.link.ask({Kind::RESTART, {0xB0, 7}, ""}));
+    bench.run(100);
+    CHECK(bench.board.restarts == 1);
   }
   // Its state has the tag 0 at all times.
   scenario = "version 2 is greeted once";
@@ -353,7 +380,8 @@ static bool reaches_display(uint32_t start) {
       display.begin(FILE.data(), FILE.size(), bench.now);
     }
     if (!display.poll(bench.now, {may_ask, true}).empty() && display.is_running())
-      return bench.now < start + 500;
+      // The rest is for a busy ESP32.
+      return bench.now < start + 250;
   }
   return false;
 }
@@ -381,6 +409,7 @@ static void test_loader() {
 
 int main() {
   test_search();
+  test_late_packet();
   test_other_version();
   test_values();
   test_requests();
