@@ -36,6 +36,10 @@ update:
   - platform: ecam452
     id: power_board_update
     name: "Power Board Firmware"
+  - platform: ecam452
+    board: display
+    id: display_update
+    name: "Display Firmware"
 
 binary_sensor:
   - platform: ecam452
