@@ -14,7 +14,7 @@ The power board and the display board need [our own firmware](https://github.com
 
 - Board: ESP32-C6 (e.g. ESP32-C6-Zero or esp32-c6-devkitc-1)
 - Connector: J1A, 8-pin machine-pin socket, 2.54 mm pitch
-- Link: UART 500000 8N1 at 3.3 V
+- Link: UART 2000000 8N1 at 3.3 V, and 500000 for updates of the power board
 
 | J1A pin | Signal   | ESP32-C6                 | Notes                          |
 | ------- | -------- | ------------------------ | ------------------------------ |
@@ -54,33 +54,39 @@ ecam452_ota_password: "your-ota-password"
 
 Names use a `Group: Name` prefix so related entities sort together.
 
+The power board has all recipes, profiles, beans, favourites and settings. It tells each change by itself, also one that was made at the
+display, and checks each request.
+
 **Controls**
 
-- Power as a switch, for schedules and voice assistants, and as a button that toggles. Cancel Brew.
-- One button per drink, grouped as `Cold Brew:`, `Coffee:`, `Hot Milk:`,
-  `Cold Milk:` and `Water:`.
-- Status: Brew Progress, Machine State, Attached Accessory, Water Level, Machine
-  Warnings, Brewing, Ready to Brew, Grounds Container Full, Descaling Due,
-  Filter Used Up, Beans Empty, Machine Fault.
-- Brew Phase: grinding, pressing, pre-infusion, extraction, dripping and ejecting.
-- Last Request: what became of the last button press, such as a drink that was sent, waits or was refused with the reason. It is
-  `None` again after a minute.
-- Waiting For You and Waiting For: a program such as the descaling stands still until the user does what the text says.
+- Power as a switch, for schedules and voice assistants, and as a button that toggles.
+- One button per drink, grouped as `Cold Brew:`, `Coffee:`, `Hot Milk:`, `Cold Milk:` and `Water:`.
+- Cancel Brew stops the running drink or program, also one that was started at the machine. More gives more of the last part of a drink while
+  Brew Phase is `More Possible`. Confirm answers the question in Waiting For.
+- `Care:` Rinse, Clean Milk Carafe, Descale, New Filter, Empty Water Circuit, Remove Brew Unit.
+- Status: Brew Progress, Machine State, Running Drink, Attached Accessory, Water Level, Machine Warnings, Brewing, Ready to Brew, Grounds
+  Container Full, Descaling Due, Filter Used Up, Beans Empty, Machine Fault.
+- Brew Phase: heating, grinding, pressing, pre-infusion, extraction, milk, water, rinsing, dripping and so on.
+- Last Request: what became of the last request: `Espresso accepted`, or refused with the reason. It is `None` again after a minute.
+- Waiting For You and Waiting For: a program stands still until the user does what the text says.
 - Levels: Descale Level, Filter Level, Grounds Container Level.
 
 **Configuration**
 
-- `Machine:` Coffee Temperature, Auto-Off, Water Hardness, Energy Saving, Beep, PIN.
-- `User Profile:`, `BeanAdapt:` and `Recipe:` belonged to the factory firmware of the display. They send nothing, and Last Request shows
-  `Not available: the display has its own firmware`.
+- `Machine:` Coffee Temperature, Auto-Off, Water Hardness, Energy Saving, Beep, Display Brightness.
+- `User Profile:` the active one of four profiles, and its name. Favorite Drinks lists its favourites.
+- `Recipe:` see [Recipes](#recipes).
+- `BeanAdapt:` see [Beans](#beans).
 
 **Diagnostic**
 
 - Boiler: temperature, target, Heater Level, Heater Power, Heater. Below 3 % they show no power: the ready machine keeps its heat with
   short pulses.
 - Water: Water Flow, Dispensed Water, Water Left, Pump, Boiler Valve, Outlet Valve.
+- `Drink:` Coffee, Milk and Water of the running or last drink.
 - Brew unit and grinder: position, motor, Grinder, Puck Thickness and the wanted one, Last Dose in grams, Last Extraction Time.
-- Mains Voltage and Frequency, Time Until Off, Last Fault, Reset Cause.
+- Mains Voltage and Frequency, Time Until Off, Last Fault, Reset Cause, Remote Control Allowed.
+- Link Errors Display and Link Errors WiFi Module: damaged messages that the power board has got since its start.
 - Lifetime counters: all drinks, coffees with milk, black coffees, each usual drink, iced coffees, cold brews, drinks to go, cups by
   user profile. A drink to go counts as the drink, too.
 - Consumption: Total Energy of the boiler in kWh (`energy` device class, usable in the energy dashboard), Total Beans Ground in kg,
@@ -91,24 +97,48 @@ Names use a `Group: Name` prefix so related entities sort together.
   Assistant water dashboard), water for black coffee, for coffee with milk and for milk steam,
   Grounds Bin Counter Level, Machine Serial, WiFi State (TFT).
 
-The first four groups come from the state of the machine, which arrives with every change and once per second. Only changes are sent to
-Home Assistant.
+### Remote control
+
+Drinks, programs, Power, Cancel Brew, Confirm and More need the permission for remote control. It is given only in the settings at the display,
+and Remote Control Allowed shows it. Settings, recipes and updates work without it.
 
 ### Drinks
 
-Each drink has fixed amounts, those of the factory with its smallest cup, and a dose by its intensity.
-[`drinks.h`](components/ecam452/drinks.h) has the table. Remote control has to be on in the settings of the machine: hold the
-key for the favourites at the display for 5 s, until it says that it is allowed. Cancel Brew stops the running drink, also one that was started at the machine.
+A drink button makes the medium size with the recipe of the active profile. `size: small` or `size: large` at a button gives another one:
 
-### Brew interlocks
+```yaml
+button:
+  - platform: ecam452
+    drink: espresso
+    size: large
+    name: "Coffee: Large Espresso"
+```
 
-A drink is refused, with the reason in Last Request, when the machine is busy, the water tank or the
-grounds container is missing, the water is empty, the grounds container is full, or the drink needs an accessory
-that is not attached: drinks with hot milk need the hot milk carafe, drinks with
-cold milk the cold milk carafe, and hot water and tea the water spout. Hot milk drinks are also refused while the milk
-carafe needs cleaning.
+A machine in standby turns on first, and the drink follows once it is ready. It is given up after 2 minutes, or if the machine is turned
+off meanwhile.
+
+The power board refuses a drink, with the reason in Last Request, if the machine is not ready, the display has no working firmware, another
+accessory is needed, the tank may not have enough water or the grounds container has no room. Drinks with hot milk need the hot milk carafe,
+those with cold milk the cold milk carafe, and hot water and tea the water spout.
+
+### Recipes
+
+1. Choose Recipe: Drink and Recipe: Size. The other entities show the recipe of the active profile: Volume is the coffee in ml, and of each
+   brewing in a pot. Milk is in seconds, and Water in ml. What a drink does not have is 0 and stays so.
+2. Change Volume, Milk, Water, Intensity or Tea Temperature.
+3. Recipe: Brew makes the drink as shown without storing it. Recipe: Write stores it in the power board. Recipe: Reset goes back to the recipe
+   of the firmware.
+
+Recipe: Favorite puts the drink on the page of favourites of the active profile, or takes it away. `No Beans` is for coffee that is already
+ground. `Double` is the only intensity of 2x Espresso and the drinks with Doppio Più. The power board has room for 47 changed
+recipes of all profiles and sizes.
 
 ### Beans
+
+The power board has four places for beans. BeanAdapt: Create New takes a name of at most 16 characters, puts the beans on the first free place
+and uses them. Active Profile chooses others. While beans are active, Strength makes each drink one step stronger or weaker, and Coffee
+Temperature replaces that of the settings. Grind Setting is a note for the dial of the grinder, which only the user can turn. Delete Selected
+frees the place.
 
 The machine has no sensor for its beans. Beans Empty turns on only when a drink stops because the
 puck is too thin. Beans Left is calculated: press Beans Refilled after filling the hopper up, then
@@ -116,7 +146,7 @@ the coffee from the grinder is subtracted, as the machine counts it.
 Beans Low turns on below 50 g. Set `bean_capacity` to the grams of a full hopper. When a drink stopped without beans, Beans Left is 0 until the next coffee, which counts
 as a refill.
 
-The ESP32 reports low beans to the power board, which tells the display board. Its present firmware does not show them.
+The ESP32 reports low beans to the power board, which warns at the display, too.
 
 ### Firmware of the power board
 
@@ -125,6 +155,9 @@ version differs from that in the machine. Without the file it only shows the ver
 
 1. Install the new version of this component on the ESP32 as usual.
 2. Turn the machine off and press **Install** at "Power Board Firmware". It takes some seconds. Settings and counters stay.
+
+The ESP32 finds a firmware with 2000000 and with 500000 baud, and one with other messages can always be updated. Until then only its version
+is shown.
 
 All loads stay off during the installation. If the plug is pulled meanwhile, the ESP32 begins again when the machine has power, at most
 three times by itself and then with **Install**. If the machine does not answer or does not restart, press **Install**, pull the plug
@@ -162,7 +195,7 @@ installed one after the other. The power board has to have the version of the me
 
 ### Tests
 
-The packets, the drinks and both installations run on a PC, too:
+The messages, the connection and both installations run on a PC, too:
 
 ```bash
 g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/installer_test.cpp -o installer_test
@@ -171,8 +204,10 @@ g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/packet_test.cpp -o packe
 ./packet_test
 g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/display_installer_test.cpp -o display_installer_test
 ./display_installer_test
-g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/drinks_test.cpp -o drinks_test
-./drinks_test
+g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/protocol_test.cpp components/ecam452/ecam452_protocol.cpp -o protocol_test
+./protocol_test
+g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/link_test.cpp components/ecam452/ecam452_protocol.cpp -o link_test
+./link_test
 ```
 
 ### Advanced
@@ -181,7 +216,7 @@ Machine Warnings has all alarms of the machine in words. The `binary_sensor:` pl
 accepts `tank_missing`, `container_missing`, `water_empty`, `milk_clean` and `water_above_mark` as
 separate entities.
 
-The hub (`id(ecam)`) also exposes calls for your own lambdas, e.g. `brew`, `cancel`, `power_on` and `power_off`. See
+The hub (`id(ecam)`) also exposes calls for your own lambdas, e.g. `brew`, `cancel`, `run`, `power_on` and `power_off`. See
 [`ecam452.h`](components/ecam452/ecam452.h).
 
 ### Hiding drink buttons without the accessory
@@ -213,14 +248,15 @@ water and tea. Adjust the entity IDs to match your device name.
 
 ```
 components/ecam452/
-  __init__.py              hub config (uart, wlan_disable_pin)
+  __init__.py              hub config (uart, wlan_disable_pin), drinks
   *.py                     entity platforms (sensor, select, button, ...)
-  ecam452.h / .cpp         hub: UART I/O, polling, brewing, machine state
-  ecam452_protocol.h/.cpp  requests, state of the machine
+  ecam452.h / .cpp         hub: drinks, settings, recipes, entities, updates
+  ecam452_protocol.h/.cpp  messages, state, recipes and names
+  link.h                   search for the power board, requests, acknowledgements
+  values.h                 settings, counters, profiles and recipes of the power board
   packet.h                 packets of the power board
   installer.h              protocol of the loader of the power board
   firmware_update.h/.cpp   update entity of the power board
-  drinks.h                 drinks with their recipes
   display_installer.h      protocol of the loader of the display board
   display_update.h/.cpp    update entity of the display board
   ecam452_entities.h/.cpp  select / switch / button / number / text classes

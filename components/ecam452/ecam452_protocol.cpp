@@ -18,120 +18,202 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 namespace esphome::ecam452 {
 
 // The places are those of PROTOCOL.md.
 bool parse_state(const std::vector<uint8_t> &content, MachineState &out) {
-  if (content.size() < 35)
+  if (content.size() < 43)
     return false;
   const uint8_t *d = content.data();
-  out.accessory = d[0];
-  out.container_missing = d[1] & 0x08;
-  out.tank_missing = d[1] & 0x10;
-  out.water_above_mark = d[1] & 0x80;
-  out.op_type = d[2];
-  out.sub_state = d[3];
-  out.progress = d[4];
-  out.alarms = le32(d + 5);
-  out.fault = d[9];
-  out.motor_up = d[10] & 0x01;
-  out.motor_home = d[10] & 0x02;
-  out.heater = d[10] & 0x04;
-  out.pump = d[10] & 0x08;
-  out.grinder = d[10] & 0x10;
-  out.valve_boiler = d[10] & 0x40;
-  out.valve_outlet = d[10] & 0x80;
-  out.digest = le32(d + 12);
-  out.heater_level = d[16];
-  out.frequency = d[17];
-  out.flow = d[18] / 10.0f;
-  out.puck = d[19];
-  out.puck_wanted = d[20];
-  out.boiler = le16(d + 21) / 10.0f;
-  out.target = le16(d + 23) / 10.0f;
-  out.voltage = le16(d + 25);
-  out.position = le16(d + 27);
-  out.volume = le16(d + 29);
-  out.water_left = le16(d + 31);
-  out.until_off = le16(d + 33);
-  out.question = content.size() > 35 ? d[35] : 0;  // older firmware does not tell it
+  out.function = static_cast<Function>(d[0]);
+  out.drink = d[1] <= DRINKS ? d[1] : 0;
+  out.step = d[2];
+  out.progress = d[3];
+  out.question = d[4];
+  out.accessory = d[5];
+  out.tank_missing = (d[6] & 0x01) == 0;
+  out.container_missing = (d[6] & 0x02) == 0;
+  out.water_above_mark = d[6] & 0x08;
+  out.fault = d[7];
+  out.alarms = le32(d + 8);
+  out.motor = d[12] & 0x03;  // up, home
+  out.pump = d[12] & 0x08;
+  out.grinder = d[12] & 0x10;
+  out.valve_boiler = d[12] & 0x40;
+  out.valve_outlet = d[12] & 0x80;
+  out.display = static_cast<DisplayBoard>(d[13]);
+  out.heater_level = d[14];
+  out.frequency = d[15];
+  out.flow = d[16] / 10.0f;
+  out.puck = d[17];
+  out.puck_wanted = d[18];
+  out.boiler = le16(d + 19) / 10.0f;
+  out.target = le16(d + 21) / 10.0f;
+  out.voltage = le16(d + 23);
+  out.position = le16(d + 25);
+  out.volume = le16(d + 27);
+  out.water_left = le16(d + 29);
+  out.until_off = le16(d + 31);
+  out.coffee = le16(d + 33);
+  out.milk = le16(d + 35) / 10.0f;
+  out.water = le16(d + 37);
+  out.damaged_display = le16(d + 39);
+  out.damaged_module = le16(d + 41);
   return true;
 }
 
-const char *state_name(const MachineState &p) {
-  switch (p.op_type) {
-    case STATE_STANDBY:
+const char *function_text(Function function) {
+  switch (function) {
+    case Function::START:
+      return "waiting for the mains";
+    case Function::DRINK:
+      return "brewing";
+    case Function::READY:
+      return "idle";
+    case Function::STANDBY:
       return "standby";
-    case STATE_TURNING_ON:
+    case Function::SWITCH_ON:
       return "heating";
-    case STATE_TURNING_OFF:
+    case Function::SWITCH_OFF:
       return "turning off";
-    case STATE_DESCALING:
-      return "descaling";
-    case STATE_STEAM:
-      return "steam";
-    case STATE_BREW_UNIT_BLOCKED:
-      return "brew unit blocked";
-    case STATE_COFFEE:
-      return p.is_idle() ? "idle" : "brewing";
-    case STATE_RINSING:
-    case STATE_COLD_RINSE:
-    case STATE_HOT_RINSE:
-      return "rinsing";
-    case STATE_MILK:
-      return "milk";
-    case STATE_WATER:
-      return "dispensing";
-    case STATE_CLEANING_MILK:
-      return "cleaning";
-    case STATE_FILLING:
+    case Function::FILLING:
       return "filling";
-    case STATE_EMPTYING:
-      return "emptying";
-    case STATE_BREW_UNIT_MISSING:
-      return "brew unit missing";
-    case STATE_BREW_UNIT_CARE:
-      return "brew unit care";
-    case STATE_RESET:
+    case Function::RINSE:
+      return "rinsing";
+    case Function::CLEAN_MILK:
+      return "cleaning";
+    case Function::DESCALE:
+      return "descaling";
+    case Function::BLOCKED:
+      return "brew unit blocked";
+    case Function::CHANGE_FILTER:
+      return "new filter";
+    case Function::RESTORE:
       return "factory reset";
+    case Function::MISSING:
+      return "brew unit missing";
+    case Function::EMPTY:
+      return "emptying";
+    case Function::NO_WATER:
+      return "no water flow";
+    case Function::REMOVE_BREW_UNIT:
+      return "brew unit care";
+  }
+  return "unknown";
+}
+
+const char *step_text(uint8_t step) {
+  static constexpr const char *STEPS[] = {"None",        "Heating", "Grinding", "Pressing",  "Pre-infusion",
+                                          "Extraction",  "Milk",    "Water",    "Rinsing",   "Descaling",
+                                          "Drying",      "Dripping", "Waiting", "More Possible", "Saving"};
+  return step < std::size(STEPS) ? STEPS[step] : "Unknown";
+}
+
+const char *outcome_text(uint8_t outcome) {
+  switch (static_cast<Outcome>(outcome)) {
+    case Outcome::DONE:
+      return "done";
+    case Outcome::FORBIDDEN:
+      return "allow remote control in the settings at the display";
+    case Outcome::BUSY:
+      return "the display board is busy";
+    case Outcome::SILENT:
+      return "the display board does not answer";
+    case Outcome::INVALID:
+      return "a value is not valid";
+    case Outcome::FULL:
+      return "no room for another changed recipe";
+    case Outcome::NOT_READY:
+      return "the machine is not ready for it";
+    case Outcome::ACCESSORY:
+      return "it needs another accessory";
+    case Outcome::WATER:
+      return "too little water";
+    case Outcome::GROUNDS:
+      return "no room in the grounds container";
+  }
+  return "the machine does not tell why";
+}
+
+const char *display_text(DisplayBoard display) {
+  switch (display) {
+    case DisplayBoard::LOADER:
+      return "its loader runs";
+    case DisplayBoard::FIRMWARE:
+      return "its firmware runs";
     default:
-      return "unknown";
+      return "does not answer";
   }
 }
 
-const char *phase_name(const MachineState &p) {
-  switch (p.op_type) {
-    case STATE_COFFEE:
+bool has_water(uint8_t drink) {
+  // Americano, hot water and tea, hot, iced and to go.
+  static constexpr uint8_t WITH_WATER[] = {6, 17, DRINK_TEA, 21, 33, 41};
+  return std::find(std::begin(WITH_WATER), std::end(WITH_WATER), drink) != std::end(WITH_WATER);
+}
+
+std::vector<uint8_t> Recipe::bytes() const {
+  std::vector<uint8_t> out = this->key.bytes();
+  out[1] |= this->strength << 2 | this->tea << 5;
+  out.push_back(this->coffee);
+  out.push_back(this->extra);
+  return out;
+}
+
+bool Recipe::parse(const uint8_t *data, size_t length, Recipe &out) {
+  if (length < 4)
+    return false;
+  out.key = {(uint8_t) (data[0] & 0x3F), (uint8_t) (data[0] >> 6), (uint8_t) (data[1] & 0x03)};
+  out.strength = data[1] >> 2 & 0x07;
+  out.tea = data[1] >> 5 & 0x03;
+  out.coffee = data[2];
+  out.extra = data[3];
+  return out.key.drink >= 1 && out.key.drink <= DRINKS;
+}
+
+std::array<uint32_t, 4> name_values(const std::string &name) {
+  std::string text;
+  for (size_t i = 0; i < name.size();) {
+    const uint8_t first = name[i];
+    const size_t length = first < 0x80 ? 1 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : 4;
+    const std::string character = name.substr(i, length);
+    i += length;
+    // Control characters are U+0000 to U+001F and U+007F to U+009F.
+    const bool is_control = first < 0x20 || first == 0x7F ||
+                            (first == 0xC2 && character.size() == 2 && (uint8_t) character[1] < 0xA0);
+    if (is_control)
+      continue;
+    if (text.size() + character.size() > NAME_LENGTH)
       break;
-    case STATE_COLD_RINSE:
-    case STATE_HOT_RINSE:
-      return "Rinsing";
-    case STATE_MILK:
-    case STATE_STEAM:
-      return "Milk";
-    case STATE_WATER:
-      return "Water";
-    default:
-      return "None";
+    text += character;
   }
-  if (p.is_idle())
-    return "None";
-  if (p.sub_state <= 3)
-    return "Preparing";
-  if (p.sub_state == 4)
-    return "Grinding";
-  if (p.sub_state <= 7)
-    return "Pressing";
-  if (p.sub_state <= 10)
-    return "Pre-infusion";
-  if (p.sub_state == PHASE_EXTRACTION)
-    return "Extraction";
-  if (p.sub_state <= 13)
-    return "Dripping";
-  if (p.sub_state == 14)
-    return "Ejecting";
-  return p.sub_state >= 120 ? "Water" : "Waiting";
+  std::array<uint32_t, 4> values{};
+  for (size_t i = 0; i < text.size(); i++)
+    values[i / 4] |= (uint32_t) (uint8_t) text[i] << (8 * (i % 4));
+  return values;
+}
+
+std::string name_text(const std::array<uint32_t, 4> &values) {
+  std::string text;
+  for (size_t i = 0; i < NAME_LENGTH; i++) {
+    const uint8_t byte = byte_of(values[i / 4], i % 4);
+    if (byte == 0)
+      break;
+    text += (char) byte;
+  }
+  return text;
+}
+
+std::string serial_text(const std::array<uint32_t, 5> &values) {
+  std::string serial;
+  for (size_t i = 0; i < 19; i++)
+    serial += (char) byte_of(values[i / 4], 3 - i % 4);
+  serial.resize(std::min(serial.find('\0'), serial.size()));
+  while (!serial.empty() && serial.back() == ' ')
+    serial.pop_back();
+  return serial;
 }
 
 const char *question_text(uint8_t question) {
@@ -154,8 +236,10 @@ const char *question_text(uint8_t question) {
       return "Take the tank out and check the brew unit";
     case 9:
       return "Put tank, grounds container and accessory back";
+    case 10:
+      return "The program is done, confirm it";
     default:
-      return "Confirm on the display";
+      return "Confirm";
   }
 }
 
@@ -174,7 +258,7 @@ std::string alarm_text(uint32_t alarms, bool container_missing) {
       {ALARM_WATER_EMPTY, "Water empty"},
       {ALARM_GROUNDS_FULL, "Grounds container full"},
       {ALARM_NO_COFFEE, "No beans"},
-      {ALARM_BEANS_EMPTY, "Few beans"},
+      {ALARM_FEW_BEANS, "Few beans"},
       {ALARM_MILK_CLEAN, "Clean milk carafe"},
       {ALARM_DESCALE, "Descale"},
       {ALARM_FILTER, "Replace filter"},
@@ -245,17 +329,6 @@ std::string reset_text(uint8_t cause) {
       append_text(out, CAUSES[i]);
   }
   return out.empty() ? "Unknown" : out;
-}
-
-std::string recipe_error_text(uint8_t errors) {
-  std::string out;
-  if (errors & 0x01)
-    append_text(out, "the machine does not know the recipe");
-  if (errors & 0x02)
-    append_text(out, "too little water");
-  if (errors & 0x04)
-    append_text(out, "no room in the grounds container");
-  return out;
 }
 
 const char *accessory_name(uint8_t accessory) {

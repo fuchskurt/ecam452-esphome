@@ -65,6 +65,10 @@ TYPES = {
     "fault": _problem("mdi:alert"),
     # A program stands still until the user does what "waiting_for" says.
     "waiting": binary_sensor.binary_sensor_schema(icon="mdi:account-clock"),
+    # Permission in the settings at the display, without which nothing starts from here.
+    "remote_control": binary_sensor.binary_sensor_schema(
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:remote"
+    ),
     # Loads that are on
     "heater": _load("mdi:fire"),
     "pump": _load("mdi:pump"),

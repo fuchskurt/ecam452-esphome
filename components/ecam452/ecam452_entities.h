@@ -33,25 +33,24 @@ enum class SelectType : uint8_t {
   WATER_HARDNESS,
   PROFILE,
   BEANADAPT,
+  BEAN_TEMPERATURE,
+  BEAN_STRENGTH,
   RECIPE_DRINK,
+  RECIPE_SIZE,
   RECIPE_INTENSITY,
-  BEAN_ROAST,
-  BEAN_TASTE,
+  RECIPE_TEA,
 };
 
-class ECAM452Select : public select::Select, public Component, public Parented<ECAM452> {
+class ECAM452Select : public select::Select, public Parented<ECAM452> {
  public:
   void set_type(SelectType type) { this->type_ = type; }
-  void set_initial_option(const char *option) { this->initial_ = option; }
-  void setup() override;
 
  protected:
   void control(size_t index) override;
   SelectType type_{SelectType::TEMPERATURE};
-  const char *initial_{nullptr};
 };
 
-enum class SwitchType : uint8_t { ENERGY_SAVING, BEEP, POWER };
+enum class SwitchType : uint8_t { ENERGY_SAVING, BEEP, POWER, FAVORITE };
 
 class ECAM452Switch : public switch_::Switch, public Parented<ECAM452> {
  public:
@@ -62,43 +61,66 @@ class ECAM452Switch : public switch_::Switch, public Parented<ECAM452> {
   SwitchType type_{SwitchType::ENERGY_SAVING};
 };
 
-enum class ButtonAction : uint8_t { BREW, POWER, CANCEL, RECIPE_WRITE, RECIPE_RESET, BEANADAPT_DELETE, BEANS_REFILLED };
+enum class ButtonAction : uint8_t {
+  BREW,
+  POWER,
+  CANCEL,
+  CONFIRM,
+  MORE,
+  RINSE,
+  CLEAN_MILK,
+  DESCALE,
+  CHANGE_FILTER,
+  EMPTY,
+  REMOVE_BREW_UNIT,
+  RECIPE_BREW,
+  RECIPE_WRITE,
+  RECIPE_RESET,
+  BEANADAPT_DELETE,
+  BEANS_REFILLED,
+};
 
 class ECAM452Button : public button::Button, public Parented<ECAM452> {
  public:
   void set_action(ButtonAction action) { this->action_ = action; }
-  void set_drink(uint8_t id) {
+  void set_drink(uint8_t drink, uint8_t size) {
     this->action_ = ButtonAction::BREW;
-    this->drink_ = id;
+    this->drink_ = drink;
+    this->size_ = size;
   }
 
  protected:
   void press_action() override;
   ButtonAction action_{ButtonAction::BREW};
-  uint8_t drink_{0};
+  uint8_t drink_{1};
+  uint8_t size_{SIZE_MEDIUM};
 };
 
-// Value holder read by the hub when the matching write / create action runs.
-class ECAM452Number : public number::Number, public Component {
+enum class NumberType : uint8_t { RECIPE_COFFEE, RECIPE_MILK, RECIPE_WATER, BEAN_GRIND, BRIGHTNESS };
+
+class ECAM452Number : public number::Number, public Parented<ECAM452> {
  public:
-  void set_initial_value(float value) { this->initial_ = value; }
-  void setup() override { this->publish_state(this->initial_); }
+  void set_type(NumberType type) { this->type_ = type; }
 
  protected:
-  void control(float value) override { this->publish_state(value); }
-  float initial_{0};
+  void control(float value) override;
+  NumberType type_{NumberType::RECIPE_COFFEE};
 };
 
-enum class TextType : uint8_t { PIN, BEANADAPT_RENAME, BEANADAPT_CREATE, USER_CREATE };
+enum class TextType : uint8_t { PROFILE_NAME, BEANADAPT_RENAME, BEANADAPT_CREATE };
 
 class ECAM452Text : public text::Text, public Component, public Parented<ECAM452> {
  public:
   void set_type(TextType type) { this->type_ = type; }
-  void setup() override { this->publish_state(""); }
+  // The machine tells the names. Nobody tells the one of new beans.
+  void setup() override {
+    if (this->type_ == TextType::BEANADAPT_CREATE)
+      this->publish_state("");
+  }
 
  protected:
   void control(const std::string &value) override;
-  TextType type_{TextType::PIN};
+  TextType type_{TextType::PROFILE_NAME};
 };
 
 }  // namespace esphome::ecam452

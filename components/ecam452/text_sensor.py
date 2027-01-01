@@ -26,6 +26,9 @@ TYPES = {
     "brew_phase": text_sensor.text_sensor_schema(
         icon="mdi:progress-clock",
     ),
+    "running_drink": text_sensor.text_sensor_schema(
+        icon="mdi:coffee",
+    ),
     "waiting_for": text_sensor.text_sensor_schema(
         icon="mdi:account-clock",
     ),
@@ -36,7 +39,7 @@ TYPES = {
         icon="mdi:identifier",
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     ),
-    # "Enabled" / "Disabled", following the TFT's WLAN-disable request.
+    # "Enabled" / "Disabled", following the machine's WLAN-disable request.
     "wifi_state": text_sensor.text_sensor_schema(
         icon="mdi:wifi",
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,

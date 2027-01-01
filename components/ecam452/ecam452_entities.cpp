@@ -16,19 +16,10 @@
 
 #include "ecam452_entities.h"
 
-#include <cstdlib>
-
 namespace esphome::ecam452 {
 
-void ECAM452Select::setup() {
-  if (this->initial_ != nullptr)
-    this->publish_state(this->initial_);
-}
-
-// Optimistic: a later read from the machine corrects a rejected write.
+// The hub publishes the change.
 void ECAM452Select::control(size_t index) {
-  if (this->type_ != SelectType::PROFILE && this->type_ != SelectType::BEANADAPT)
-    this->publish_state(index);
   switch (this->type_) {
     case SelectType::TEMPERATURE:
       this->parent_->set_temperature(index);
@@ -40,17 +31,28 @@ void ECAM452Select::control(size_t index) {
       this->parent_->set_water_hardness(index);
       break;
     case SelectType::PROFILE:
-      this->parent_->select_user_position(index);
+      this->parent_->set_profile(index);
       break;
     case SelectType::BEANADAPT:
-      this->parent_->select_bean_position(index);
+      this->parent_->set_beans(index);
+      break;
+    case SelectType::BEAN_TEMPERATURE:
+      this->parent_->set_beans_temperature(index);
+      break;
+    case SelectType::BEAN_STRENGTH:
+      this->parent_->set_beans_strength(index);
       break;
     case SelectType::RECIPE_DRINK:
-      this->parent_->refresh_selected_recipe();
+      this->parent_->show_recipe_drink(index + 1);
+      break;
+    case SelectType::RECIPE_SIZE:
+      this->parent_->show_recipe_size(index);
       break;
     case SelectType::RECIPE_INTENSITY:
-    case SelectType::BEAN_ROAST:
-    case SelectType::BEAN_TASTE:
+      this->parent_->set_recipe_strength(index);
+      break;
+    case SelectType::RECIPE_TEA:
+      this->parent_->set_recipe_tea(index);
       break;
   }
 }
@@ -64,21 +66,22 @@ void ECAM452Switch::write_state(bool state) {
       this->parent_->set_beep(state);
       break;
     case SwitchType::POWER:
-      // The state follows the machine.
       if (state) {
         this->parent_->power_on();
       } else {
         this->parent_->power_off();
       }
-      return;
+      break;
+    case SwitchType::FAVORITE:
+      this->parent_->set_favorite(state);
+      break;
   }
-  this->publish_state(state);
 }
 
 void ECAM452Button::press_action() {
   switch (this->action_) {
     case ButtonAction::BREW:
-      this->parent_->brew(this->drink_);
+      this->parent_->brew(this->drink_, this->size_);
       break;
     case ButtonAction::POWER:
       this->parent_->power_toggle();
@@ -86,14 +89,41 @@ void ECAM452Button::press_action() {
     case ButtonAction::CANCEL:
       this->parent_->cancel();
       break;
+    case ButtonAction::CONFIRM:
+      this->parent_->confirm();
+      break;
+    case ButtonAction::MORE:
+      this->parent_->more();
+      break;
+    case ButtonAction::RINSE:
+      this->parent_->run(Function::RINSE);
+      break;
+    case ButtonAction::CLEAN_MILK:
+      this->parent_->run(Function::CLEAN_MILK);
+      break;
+    case ButtonAction::DESCALE:
+      this->parent_->run(Function::DESCALE);
+      break;
+    case ButtonAction::CHANGE_FILTER:
+      this->parent_->run(Function::CHANGE_FILTER);
+      break;
+    case ButtonAction::EMPTY:
+      this->parent_->run(Function::EMPTY);
+      break;
+    case ButtonAction::REMOVE_BREW_UNIT:
+      this->parent_->run(Function::REMOVE_BREW_UNIT);
+      break;
+    case ButtonAction::RECIPE_BREW:
+      this->parent_->brew_shown_recipe();
+      break;
     case ButtonAction::RECIPE_WRITE:
-      this->parent_->write_recipe_from_inputs();
+      this->parent_->keep_recipe();
       break;
     case ButtonAction::RECIPE_RESET:
-      this->parent_->reset_selected_recipe();
+      this->parent_->reset_recipe();
       break;
     case ButtonAction::BEANADAPT_DELETE:
-      this->parent_->delete_selected_beanadapt();
+      this->parent_->delete_beans();
       break;
     case ButtonAction::BEANS_REFILLED:
       this->parent_->beans_refilled();
@@ -101,22 +131,38 @@ void ECAM452Button::press_action() {
   }
 }
 
-void ECAM452Text::control(const std::string &value) {
-  this->publish_state(value);
-  if (value.empty())
-    return;
+void ECAM452Number::control(float value) {
   switch (this->type_) {
-    case TextType::PIN:
-      this->parent_->set_pin(strtoul(value.c_str(), nullptr, 10));
+    case NumberType::RECIPE_COFFEE:
+      this->parent_->set_recipe_coffee(value);
+      break;
+    case NumberType::RECIPE_MILK:
+      this->parent_->set_recipe_milk(value);
+      break;
+    case NumberType::RECIPE_WATER:
+      this->parent_->set_recipe_water(value);
+      break;
+    case NumberType::BEAN_GRIND:
+      this->parent_->set_beans_dial(static_cast<uint8_t>(value));
+      break;
+    case NumberType::BRIGHTNESS:
+      this->parent_->set_brightness(static_cast<uint8_t>(value));
+      break;
+  }
+}
+
+void ECAM452Text::control(const std::string &value) {
+  switch (this->type_) {
+    case TextType::PROFILE_NAME:
+      this->parent_->set_profile_name(value);
       break;
     case TextType::BEANADAPT_RENAME:
-      this->parent_->rename_selected_beanadapt(value);
+      if (!value.empty())
+        this->parent_->set_beans_name(value);
       break;
     case TextType::BEANADAPT_CREATE:
-      this->parent_->create_beanadapt_from_inputs(value);
-      break;
-    case TextType::USER_CREATE:
-      this->parent_->create_user_profile(value);
+      if (!value.empty())
+        this->parent_->create_beans(value);
       break;
   }
 }
