@@ -148,7 +148,7 @@ without an answer end them.
 
 1. Choose Recipe: Drink and Recipe: Size. The other entities show the recipe of the active profile: Volume is the coffee in ml, and of each
    brewing in a pot. Milk is in seconds, and Water in ml. What a drink does not have is 0 and stays so.
-2. Change Volume, Milk, Water, Intensity or Tea Temperature.
+2. Change Volume, Milk, Water, Intensity or Tea Temperature. The kind of the tea gives the temperature of its water.
 3. Recipe: Brew makes the drink as shown without storing it. Recipe: Write stores it in the power board. Recipe: Reset goes back to the recipe
    of the firmware.
 

@@ -62,6 +62,8 @@ static void test_recipes() {
   CHECK(!Recipe::parse(unknown.data(), 4, read));
   const Recipe tea{{DRINK_TEA, 0, 1}, 0, 30, 0, 3};
   CHECK(tea.bytes() == Bytes({18, 0x61, 0, 30}));
+  const Bytes mint{18, 0xE1, 0, 30};
+  CHECK(Recipe::parse(mint.data(), 4, read) && read.tea == 7 && read.bytes() == mint);
   // A changed recipe belongs to one drink, profile and size.
   CHECK(recipe.key.is_in(le32(bytes.data())));
   CHECK(!Key({8, 2, 1}).is_in(le32(bytes.data())) && !Key({8, 1, 2}).is_in(le32(bytes.data())));

@@ -64,7 +64,7 @@ An answer has the tag of its request and the kind plus `80`. Its first byte is t
 After a refused Set a Hello brings all values again, so that the entities show those of the power board.
 
 - **Key:** byte 0 has the number of the drink, 1 to 50, and the profile in bits 6 and 7. Byte 1 has the size: 0 small, 1 medium, 2 large.
-- **Recipe:** the key, with the strength in bits 2 to 4 and the temperature of the tea in bits 5 and 6 of byte 1. Byte 2 is the coffee of each brewing in
+- **Recipe:** the key, with the strength in bits 2 to 4 and the kind of the tea in bits 5 to 7 of byte 1. Byte 2 is the coffee of each brewing in
   ml. Byte 3 is the milk in steps of 0.5 s, or the water in steps of 5 ml.
 
 The recipe that the entities show is asked for when the drink, the size or the profile changes, and when its changed recipe does.

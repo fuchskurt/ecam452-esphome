@@ -171,7 +171,7 @@ bool Recipe::parse(const uint8_t *data, size_t length, Recipe &out) {
     return false;
   out.key = {(uint8_t) (data[0] & 0x3F), (uint8_t) (data[0] >> 6), (uint8_t) (data[1] & 0x03)};
   out.strength = data[1] >> 2 & 0x07;
-  out.tea = data[1] >> 5 & 0x03;
+  out.tea = data[1] >> 5 & 0x07;
   out.coffee = data[2];
   out.extra = data[3];
   return out.key.drink >= 1 && out.key.drink <= DRINKS;

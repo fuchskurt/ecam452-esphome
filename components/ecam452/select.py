@@ -87,7 +87,17 @@ TYPES = {
     ),
     "recipe_tea": (
         SelectType.RECIPE_TEA,
-        ["None", "78 °C", "86 °C", "91 °C", "96 °C"],
+        [
+            "None",
+            "Green, 78 °C",
+            "White, 86 °C",
+            "Oolong, 91 °C",
+            "Black, 96 °C",
+            "Fruit, 96 °C",
+            "Herbs, 96 °C",
+            "Rooibos, 96 °C",
+            "Mint, 96 °C",
+        ],
         "mdi:tea",
     ),
 }

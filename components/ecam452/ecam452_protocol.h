@@ -182,7 +182,7 @@ struct Recipe {
   uint8_t coffee{0};    // ml of each brewing
   uint8_t extra{0};     // milk in steps of 0.5 s, or water in steps of 5 ml
   uint8_t strength{0};  // 0 without beans, 1 to 5, and 6 for a double one
-  uint8_t tea{0};       // temperature
+  uint8_t tea{0};       // kind
 
   std::vector<uint8_t> bytes() const;
   // False for a content that is too short or has an unknown drink.
