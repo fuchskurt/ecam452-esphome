@@ -128,7 +128,6 @@ struct DisplayBits {
 };
 static constexpr DisplayBits DISPLAY_LANGUAGE{0, 1};  // 1 for English
 static constexpr DisplayBits DISPLAY_SOFT{1, 1};      // tones
-static constexpr DisplayBits DISPLAY_QUICK{2, 1};     // 60 pictures per second, which only the display sets
 static constexpr DisplayBits DISPLAY_DARK{3, 3};      // time until it is dark
 static constexpr DisplayBits DISPLAY_DIM{5, 7};       // brightness in the standby
 

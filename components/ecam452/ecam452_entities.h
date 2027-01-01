@@ -84,7 +84,6 @@ enum class ButtonAction : uint8_t {
   RECIPE_RESET,
   BEANADAPT_DELETE,
   BEANS_REFILLED,
-  END_QUICK_DISPLAY,
 };
 
 class ECAM452Button : public button::Button, public Parented<ECAM452> {
