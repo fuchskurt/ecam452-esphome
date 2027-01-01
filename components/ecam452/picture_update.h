@@ -68,6 +68,8 @@ class PictureUpdate : public update::UpdateEntity, public Component {
 
  protected:
   void read_head_();
+  // Keeps the version of the file. Returns whether it is another one.
+  bool take_(uint32_t version);
   void tell_();
 
   ECAM452 *parent_{nullptr};

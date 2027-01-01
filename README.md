@@ -252,7 +252,7 @@ substitutions:
 
 This address is a file in the folder `www` of the configuration of Home Assistant. The server has to send parts of a file (`Range`).
 
-"Display Pictures" looks for a new version every 6 hours, and **Install** sends it to the display. The first time takes about 11 minutes by simulation, and the machine
+"Display Pictures" looks for a new version every 6 hours, and after a look without an answer again in 10 minutes. Press **Install** to send it to the display. The first time takes about 16 minutes, and the machine
 can make drinks meanwhile. While it makes one, no new connection to the server begins, so that Cancel Brew is not late. Only parts that differ
 are loaded. After a loss of the network or the supply press **Install** again: it goes on with
 what is missing. The display shows the new pictures after its next standby. It uses only those of its own version, so update its firmware first. Until the
