@@ -42,6 +42,18 @@ void ECAM452Select::control(size_t index) {
     case SelectType::BEAN_STRENGTH:
       this->parent_->set_beans_strength(index);
       break;
+    case SelectType::BEAN_ROAST:
+      this->parent_->set_beans_roast(index);
+      break;
+    case SelectType::LANGUAGE:
+      this->parent_->set_language(index);
+      break;
+    case SelectType::DARK_AFTER:
+      this->parent_->set_dark_after(index);
+      break;
+    case SelectType::STANDBY_BRIGHTNESS:
+      this->parent_->set_standby_brightness(index);
+      break;
     case SelectType::RECIPE_DRINK:
       this->parent_->show_recipe_drink(index + 1);
       break;
@@ -64,6 +76,9 @@ void ECAM452Switch::write_state(bool state) {
       break;
     case SwitchType::BEEP:
       this->parent_->set_beep(state);
+      break;
+    case SwitchType::SOFT_TONES:
+      this->parent_->set_soft_tones(state);
       break;
     case SwitchType::POWER:
       if (state) {

@@ -1,8 +1,9 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome import pins
-from esphome.components import uart
-from esphome.const import CONF_ID
+from esphome.components import ota, time as time_, uart
+from esphome.const import CONF_ID, CONF_OTA, CONF_TIME_ID
+from esphome.core import CORE
 
 CODEOWNERS = ["@fuchskurt"]
 DEPENDENCIES = ["uart"]
@@ -85,6 +86,8 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_BEAN_CAPACITY, default=420): cv.int_range(
                 min=50, max=2000
             ),
+            # Clock of the display
+            cv.Optional(CONF_TIME_ID): cv.use_id(time_.RealTimeClock),
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -103,6 +106,11 @@ async def to_code(config):
     await uart.register_uart_device(var, config)
     cg.add(var.set_drinks([name for _, name in DRINKS]))
     cg.add(var.set_bean_capacity(config[CONF_BEAN_CAPACITY]))
+    if CONF_TIME_ID in config:
+        cg.add(var.set_clock(await cg.get_variable(config[CONF_TIME_ID])))
+    # The display shows the update of this ESP32.
+    if CONF_OTA in CORE.config:
+        ota.request_ota_state_listeners()
     if CONF_WLAN_DISABLE_PIN in config:
         pin = await cg.gpio_pin_expression(config[CONF_WLAN_DISABLE_PIN])
         cg.add(var.set_wlan_disable_pin(pin))

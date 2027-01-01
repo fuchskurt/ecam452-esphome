@@ -17,6 +17,7 @@
 #pragma once
 
 #include "ecam452.h"
+#include "home_tiles.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/components/button/button.h"
@@ -35,6 +36,10 @@ enum class SelectType : uint8_t {
   BEANADAPT,
   BEAN_TEMPERATURE,
   BEAN_STRENGTH,
+  BEAN_ROAST,
+  LANGUAGE,
+  DARK_AFTER,
+  STANDBY_BRIGHTNESS,
   RECIPE_DRINK,
   RECIPE_SIZE,
   RECIPE_INTENSITY,
@@ -50,7 +55,7 @@ class ECAM452Select : public select::Select, public Parented<ECAM452> {
   SelectType type_{SelectType::TEMPERATURE};
 };
 
-enum class SwitchType : uint8_t { ENERGY_SAVING, BEEP, POWER, FAVORITE };
+enum class SwitchType : uint8_t { ENERGY_SAVING, BEEP, SOFT_TONES, POWER, FAVORITE };
 
 class ECAM452Switch : public switch_::Switch, public Parented<ECAM452> {
  public:
@@ -123,5 +128,17 @@ class ECAM452Text : public text::Text, public Component, public Parented<ECAM452
   void control(const std::string &value) override;
   TextType type_{TextType::PROFILE_NAME};
 };
+
+#ifdef USE_ECAM452_TILES
+// Entity of a tile. HomeTiles keeps it.
+class TileText : public text::Text, public Parented<HomeTiles> {
+ public:
+  void set_place(uint8_t place) { this->place_ = place; }
+
+ protected:
+  void control(const std::string &value) override { this->parent_->choose(this->place_, value); }
+  uint8_t place_{0};
+};
+#endif
 
 }  // namespace esphome::ecam452

@@ -69,6 +69,10 @@ TYPES = {
     "remote_control": binary_sensor.binary_sensor_schema(
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:remote"
     ),
+    # 60 pictures per second. Only the display can change it.
+    "quick_display": binary_sensor.binary_sensor_schema(
+        entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:monitor-shimmer"
+    ),
     # Loads that are on
     "heater": _load("mdi:fire"),
     "pump": _load("mdi:pump"),

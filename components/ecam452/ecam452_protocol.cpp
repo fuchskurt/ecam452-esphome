@@ -177,7 +177,7 @@ bool Recipe::parse(const uint8_t *data, size_t length, Recipe &out) {
   return out.key.drink >= 1 && out.key.drink <= DRINKS;
 }
 
-std::array<uint32_t, 4> name_values(const std::string &name) {
+std::string clean_text(const std::string &name, size_t most) {
   std::string text;
   for (size_t i = 0; i < name.size();) {
     const uint8_t first = name[i];
@@ -189,10 +189,15 @@ std::array<uint32_t, 4> name_values(const std::string &name) {
                             (first == 0xC2 && character.size() == 2 && (uint8_t) character[1] < 0xA0);
     if (is_control)
       continue;
-    if (text.size() + character.size() > NAME_LENGTH)
+    if (text.size() + character.size() > most)
       break;
     text += character;
   }
+  return text;
+}
+
+std::array<uint32_t, 4> name_values(const std::string &name) {
+  const std::string text = clean_text(name, NAME_LENGTH);
   std::array<uint32_t, 4> values{};
   for (size_t i = 0; i < text.size(); i++)
     values[i / 4] |= (uint32_t) (uint8_t) text[i] << (8 * (i % 4));

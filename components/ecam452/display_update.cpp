@@ -37,6 +37,7 @@ void DisplayUpdate::setup() {
   this->update_info_.title = "ECAM452 display board";
   this->update_info_.latest_version = this->version_;
   this->heard_ = millis();
+  this->parent_->set_offer(Part::DISPLAY, parse_version(this->version_));
 }
 
 void DisplayUpdate::dump_config() {

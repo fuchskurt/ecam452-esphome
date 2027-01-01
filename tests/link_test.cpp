@@ -297,6 +297,19 @@ static void test_values() {
   }
 }
 
+static void test_changes() {
+  scenario = "an old value does not replace the one that is on its way";
+  Bench bench;
+  bench.run(2500);
+  CHECK(!bench.link.is_setting(VALUE_BEANS));
+  CHECK(bench.link.ask({Kind::BREW, {1, 1}, ""}) && !bench.link.is_setting(0x0101));
+  CHECK(bench.link.ask({Kind::SET, set_content(VALUE_BEANS, {1, 2, 3}), ""}));
+  CHECK(bench.link.is_setting(VALUE_BEANS) && bench.link.is_setting(VALUE_BEANS + 2));
+  CHECK(!bench.link.is_setting(VALUE_BEANS + 3) && !bench.link.is_setting(VALUE_BEANS - 1));
+  bench.run(500);
+  CHECK(!bench.link.is_setting(VALUE_BEANS));
+}
+
 static void test_requests() {
   scenario = "a drink is made once";
   for (int lost = 0; lost <= 30; lost += 10) {
@@ -412,6 +425,7 @@ int main() {
   test_late_packet();
   test_other_version();
   test_values();
+  test_changes();
   test_requests();
   test_restart();
   test_plug();

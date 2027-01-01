@@ -13,6 +13,7 @@ SwitchType = ecam452_ns.enum("SwitchType", is_class=True)
 TYPES = {
     "energy_saving": (SwitchType.ENERGY_SAVING, "mdi:leaf", ENTITY_CATEGORY_CONFIG),
     "beep": (SwitchType.BEEP, "mdi:volume-high", ENTITY_CATEGORY_CONFIG),
+    "soft_tones": (SwitchType.SOFT_TONES, "mdi:volume-low", ENTITY_CATEGORY_CONFIG),
     # Of the drink that the recipe entities show, in the active profile.
     "favorite": (SwitchType.FAVORITE, "mdi:star", ENTITY_CATEGORY_CONFIG),
     "power": (SwitchType.POWER, "mdi:power", ENTITY_CATEGORY_NONE),
