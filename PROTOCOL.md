@@ -1,8 +1,7 @@
 # Protocol between the ESP32 and the power board
 
 De'Longhi Eletta Explore ECAM450/ECAM452 with [our own firmware](https://github.com/fuchskurt/OpenHAF/tree/main/devices/coffee/ecam452) on the power board (STM32)
-and an ESP32-C6 in place of the factory WiFi module. The display (TFT) has its factory firmware. The factory firmware of the power board
-does not know this protocol.
+and on the display board, and an ESP32-C6 in place of the factory WiFi module. The factory firmware does not know this protocol.
 
 The port has 500000 baud, 8N1.
 
@@ -20,31 +19,32 @@ Each request has a new tag from 1 to 255. Its answer has the same tag and the ki
 
 | kind | request | content                             | content of the answer                                                  |
 | ---- | ------- | ----------------------------------- | ---------------------------------------------------------------------- |
-| `01` | hello   |                                     | `[version of the messages, 1][firmware 3][cause of the reset]`         |
+| `01` | hello   |                                     | `[version of the messages, 2][firmware 3][cause of the reset]`         |
 | `02` | restart | `b0 07`                             | `[outcome]`, then the loader takes an update                           |
 | `03` | power   | `00` off, `01` on                   | `[outcome]`                                                            |
 | `04` | read    | `[number 2][count 1-40]`            | `[number 2][values 4 each]`                                            |
 | `05` | write   | `[number 2][value 4]`               | `[number 2][outcome]`                                                  |
 | `06` | beans   | `01` while few are left, else `00`  | `[outcome]`, holds for 120 s                                           |
-| `07` | display | `[operation][data]`                 | `[outcome][operation][data of the TFT]`                                |
+| `07` | display | `[data]`, for the display board     | `[outcome][answer of the display board, up to 179 bytes]`              |
+| `08` | command | `[function code][action][recipe]`   | `[outcome][action][errors of the recipe]`                              |
 
 | outcome | meaning                                                                          |
 | ------- | -------------------------------------------------------------------------------- |
 | 0       | done                                                                             |
-| 1       | refused. Power needs remote control in the settings of the machine, a restart the standby and stored settings |
-| 2       | busy, another request waits for the TFT                                          |
-| 3       | the TFT did not answer within 500 ms                                             |
+| 1       | refused. Power and command need remote control in the settings of the machine, a restart the standby and stored settings |
+| 2       | busy, another request waits for the display board                                |
+| 3       | the display board did not answer within 1 s                                      |
 
 The power board sends two messages by itself, with the tag 0:
 
 | kind | message | content                                                                                  |
 | ---- | ------- | ---------------------------------------------------------------------------------------- |
 | `40` | state   | see below, within 0.1 s after a change and at least once per second                      |
-| `41` | notice  | `[operation][subcode][data]`, what the TFT sends without a request                       |
+| `41` | notice  | what the display board sends without a request                                           |
 
-This component sends one request after the other and waits for each answer. What the user presses goes first, and what the power board knows itself
-goes before requests for the TFT.
-A request is sent up to five times, but a drink only again after "busy", because its answer may be what was lost. The power board counts as
+This component sends one request after the other and waits for each answer. What the user presses goes first. Requests `07` for the display
+board run beside the others.
+A request is sent up to five times, but a drink only once, because its answer may be what was lost. The power board counts as
 silent after 5 s. An ESP32 that is silent for 120 s is an alarm on the display, until its next packet.
 
 The loader of the power board has [packets of its own](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/update.md), see
@@ -99,12 +99,6 @@ Accessory: `0x00` none, `0x01` water spout, `0x02` hot milk carafe, `0x04`
 hot carafe in cleaning position, `0x05` not recognised, `0x06` cold milk carafe, `0x07` cold carafe
 in cleaning position.
 
-Required accessory per drink id: hot milk drinks (`0x07`-`0x0d`, `0x0f`, `0x18`,
-`0x50`-`0x56`) need `0x02`; iced drinks (`0x32`-`0x39`, `0x64`-`0x6b`) and the
-cold brew milk drinks (`0x7b`, `0x7c`, `0x8d`, `0x8e`) need `0x06`; americano,
-hot water and tea (`0x06`, `0x10`, `0x16`) need `0x01`; everything else works with
-any accessory.
-
 Fault codes: `01` brew unit missing, `02` blocked, `07` too far, `08` too long, `09` its switches, `0b`
 stopped, `0c` too many tries, `15` and `16` no water flow, `17` tank empty, `29` boiler sensor, `2a`
 boiler does not heat as expected.
@@ -152,100 +146,64 @@ Requests `04` and `05` have these external numbers.
 A pulse of the flow meter is 8/17 ml with the pump at full power, and 1/9 ml of water with steam.
 The machine shows its total with a mean of 0.4 ml.
 
-## Operations of the TFT
+## Drinks
 
-Request `07` passes an operation on to the TFT, whose numbers are big endian. The answers have the same operation.
+Request `08` starts a drink with action 8, which refuses one without enough water or without room for its grounds, and stops the running
+drink with action 5. `components/ecam452/drinks.h` has the function code and the recipe of each drink. They start only while the machine is ready
+(`state=0x07 sub=0x00 prog=0`). A machine in standby is turned on with request `03` first.
 
-### Brewing (83)
+A recipe is a list of `[number][value]`. The values of 1, 9 and 15 have two bytes, the high one first, all others have one byte. A number
+may come once.
 
-- Machine ready (`state=0x07 sub=0x00 prog=0`): send the recipe `[drink] 03 [tags] [last]`. It brews immediately.
-- Machine in standby: turn it on with request `03`, then send the recipe once the machine is ready, after heating and rinsing.
+| number | meaning                                                          | limits          |
+| ------ | ---------------------------------------------------------------- | --------------- |
+| 1      | coffee of each brewing in ml                                     | up to 1000      |
+| 2      | intensity, only for the counters                                 | up to 6         |
+| 8      | double, only for the counters                                    | 0, 1            |
+| 9      | milk in 0.1 s                                                    | 0, 30-1800      |
+| 12     | coffee before the milk                                           | 0, 1            |
+| 13     | temperature of the tea: 78, 86, 91 and 96 degrees C              | up to 3         |
+| 15     | water in ml                                                      | up to 1000      |
+| 29     | user profile, only for the counters                              |                 |
+| 30     | number of brewings                                               | up to 6         |
+| 31     | temperatures of its own, 3 for cold brew                         | up to 3         |
+| 32     | drink to go, only for the counters                               |                 |
+| 34     | dose of each brewing in 0.1 g, 0 or absent for ground coffee     | up to 140       |
+| 39     | rinse of the brew unit before the drink, if its temperature needs it | 0, 1        |
 
-The last byte is `(user profile << 2) | operation`, with the operations 0 reset, 1 save and 2 prepare. The TFT answers `01 [code]`:
-`00` accepted, `05` too little water for the drink. To cancel a brew, send its recipe with `02` instead of `03`.
+| error  | meaning                                          |
+| ------ | ------------------------------------------------ |
+| `0x01` | a value is not valid                             |
+| `0x02` | the tank may not have enough water               |
+| `0x04` | no room for the grounds                          |
+| `0x10` | more water than a full tank has. The drink starts |
 
-### Keep-alive (ed)
+| codes         | drinks                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------ |
+| `03` to `0a`  | `03` espresso, `05` coffee, `06` long coffee, `07` doppio più, `0a` 2x espresso                        |
+| `0e` to `16`  | `0e` cappuccino, `0f` latte macchiato, `10` caffelatte, `11` flat white, `12` espresso macchiato, `13` hot milk, `14` cappuccino doppio più, `15` cappuccino reverse, `16` cortado |
+| `19` to `22`  | iced drinks. The code only chooses the counter                                                         |
+| `25` to `2e`  | `25` hot water, `29` americano, `2b` tea, `2c` coffee pot, `2e` brew over ice                          |
+| `32` to `36`  | cold brew: `32` coffee, `33` pot, `34` espresso, `35` latte, `36` cappuccino                           |
 
-One byte, sent every 5 s. The upper nibble drives the TFT's WiFi icon, the lower
-nibble the cloud icon:
+The intensities 1 to 5 of `drinks.h` have doses of 7.5, 8.5, 9.5, 10.5 and 11.4 g, 2x espresso and the two doppio più 14 g. A drink with milk needs
+the milk carafe, a hot one `0x02` and a cold one `0x06`. Hot water and tea need the water spout `0x01`. All others work with any
+accessory: the water of an americano comes through the brew unit.
 
-| value  | TFT shows                                     |
-| ------ | --------------------------------------------- |
-| `0x30` | WiFi icon hidden                              |
-| `0x31` | full WiFi bars                                |
-| `0x32` | cloud icon grey (WiFi up, cloud/API down)     |
-| `0x33` | three of four bars                            |
-| `0x34` | one bar                                       |
-| `0x35` | grey WiFi icon (not connected)                |
-| `0x36` | red bars (upstream unreachable)               |
+## Display board
 
-This firmware sends `0x31` / `0x33` / `0x34` by RSSI (≥ -60 dBm, ≥ -75 dBm, below),
-`0x35` without WiFi and `0x32` when Home Assistant is not connected. The TFT does not answer it.
+The content of request `07` is a message for the loader of the display board or for its firmware, which begins with `f5`. The
+[documentation of the firmware](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/display-update.md) has all
+messages, and `components/ecam452/display_installer.h` uses them:
+
+- While no installation runs, `f5 01` asks for the version every 30 s. It keeps a loader for 10 s, so `f5 06` follows at once if the loader has a
+  firmware.
+- An installation asks with `f5 01`, restarts the firmware with `f5 02` if it runs, and repeats `f5 01` until the loader answers. Then come
+  `f5 03` until the flash is erased, `f5 04` for each 160 bytes, `f5 05` until the firmware is checked and `f5 06`. It ends when the new
+  version answers and has confirmed its place.
+- Each try of a request has a new tag, and the answers to the last eight tries of the current request count. All requests can be repeated.
+- If the display restarts in the middle, the installation begins anew, at most three times.
+
+The factory firmware of the display had operations of its own for recipes, user profiles, favourites and BeanAdapt. Nothing sends them any more.
 
 While WLAN is disabled in the settings of the machine, the power board drives the EN-Pin (J1A pin 7) high and closes the port.
-
-### User profiles (a4, a5, a9)
-
-Names are UTF-16BE, 20 bytes (10 characters), zero-padded.
-
-- `a4` request: `[start slot][count]`. The machine also pushes it after a
-  create, delete or switch.
-- `a4` reply: `[start slot][user count][records]`, one 22-byte record
-  `[name 20B][icon][cup]` per slot from the start slot on. The count byte
-  is the total number of users, so the record count is `(length - 2) / 22`.
-  `icon = 0xff` marks an unused placeholder slot.
-- `a5` create / rename: `[slot][count][name 20B][00][ff]`. There is no icon or
-  colour field. A non-zero byte in the `[00]` position corrupts the record and the
-  machine resets the profile to its factory default.
-- `a5` delete: `[slot][count][zeros 20B][ff][00]`.
-- `a9 [slot]` switches the active user; the machine reports switches the same way.
-- `95 [03 ee][01]` reads the active user as `[03 ee][value 4]`, 0-based (slot = value + 1).
-
-### Recipes (a6 read, 83 write)
-
-A change sends the whole stored recipe back with the new values, without tag `0x27`, followed by
-`27 00` and the last byte described under Brewing. A milk drink without its milk or accessory stops
-halfway.
-
-Read request: `[profile][drink]`. Reply: `[profile][drink][TLV body]` with
-`[tag][value]` items. Value lengths per tag:
-
-- 2 bytes: `0x01`, `0x09`, `0x0f`
-- 1 byte: all others from `0x00` to `0x27`
-
-| tag    | meaning                                  | limits      |
-| ------ | ---------------------------------------- | ----------- |
-| `0x01` | coffee in ml                             | up to 1000  |
-| `0x02` | intensity                                | up to 6     |
-| `0x08` | double                                   | 0, 1        |
-| `0x09` | milk in 0.1 s                            | 0, 30-1800  |
-| `0x0b` | froth                                    | up to 100   |
-| `0x0c` | coffee before the milk                   | 0, 1        |
-| `0x0d` | tea temperature                          | up to 3     |
-| `0x0f` | water in ml                              | up to 1000  |
-| `0x19` | visible in the menu                      |             |
-| `0x1b` | cup size                                 |             |
-| `0x1c` | accessory, as in the state      |             |
-| `0x1f` | temperatures of its own, 3 for cold brew | up to 3     |
-| `0x26` | strength of a cold brew                  |             |
-| `0x27` | rinse before the drink if needed         |             |
-
-Parsing stops at an unknown tag.
-
-### Favourites (ac read, ad write)
-
-`[profile][11 drink ids, 0 = empty]`, the newest first.
-
-### BeanAdapt (b9, ba, bb)
-
-- `ba [slot]` reads a profile, `bb` writes one:
-  `[slot][name 40B][B0 grind][B1 temp][B2 aroma][B3 = 0][B4 configured][B5 active]`,
-  the grind in half steps (10 = 5.0), the temperature 0 low to 3 very high, the aroma 1-5,
-  the name in UTF-16BE (20 characters).
-- Rename: write the new name with B0-B2 unchanged and `B4 = 0x01`.
-- Delete: write the current name and B0-B2 with `B4 = 0x00`. The machine then
-  restores the factory name. So both need a fresh read of the slot first.
-- `b9 [slot]` activates a profile. The machine echoes it on connect and after a
-  switch made over UART, but a switch on the TFT is only visible in B5, so all 7
-  slots are polled. Some machines leave B5 set on several profiles; the active
-  profile is the one whose B5 changed from 0 to 1, or the only one with B5 set.

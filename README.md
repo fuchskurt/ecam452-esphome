@@ -4,10 +4,10 @@ ESPHome firmware for the De'Longhi Eletta Explore ECAM452 coffee machine.
 
 An ESP32-C6 replaces the factory AY008ESP1 (ESP32-WROVER-B) WiFi module and talks
 to the machine's STM32 over UART. Everything runs locally in Home Assistant, with
-no cloud account or De'Longhi app: brew any drink, read the machine state, edit
-recipes, manage profiles and track the maintenance counters.
+no cloud account or De'Longhi app: brew any drink, read the machine state and
+track the maintenance counters.
 
-The power board needs [our own firmware](https://github.com/fuchskurt/OpenHAF/tree/main/devices/coffee/ecam452). The UART protocol is documented in
+The power board and the display board need [our own firmware](https://github.com/fuchskurt/OpenHAF/tree/main/devices/coffee/ecam452). The UART protocol is documented in
 [PROTOCOL.md](PROTOCOL.md).
 
 ## Hardware
@@ -24,7 +24,7 @@ The power board needs [our own firmware](https://github.com/fuchskurt/OpenHAF/tr
 | 4       | 3.3V     | 3V3                      |                                |
 | 5       | STM32 TX | GPIO2 (UART RX)          | 100 Ω series resistor on board |
 | 6       | STM32 RX | GPIO3 (UART TX)          | 100 Ω series resistor on board |
-| 7       | EN-Pin   | GPIO14 (input, pulldown) | TFT WLAN-disable request       |
+| 7       | EN-Pin   | GPIO14 (input, pulldown) | WLAN-disable request           |
 | 8       | GND      | GND                      |                                |
 
 The pins are set by the `uart_tx_pin`, `uart_rx_pin` and `wlan_disable_pin`
@@ -60,7 +60,7 @@ Names use a `Group: Name` prefix so related entities sort together.
 - One button per drink, grouped as `Cold Brew:`, `Coffee:`, `Hot Milk:`,
   `Cold Milk:` and `Water:`.
 - Status: Brew Progress, Machine State, Attached Accessory, Water Level, Machine
-  Warnings, Favorite Drinks, Brewing, Ready to Brew, Grounds Container Full, Descaling Due,
+  Warnings, Brewing, Ready to Brew, Grounds Container Full, Descaling Due,
   Filter Used Up, Beans Empty, Machine Fault.
 - Brew Phase: grinding, pressing, pre-infusion, extraction, dripping and ejecting.
 - Last Request: what became of the last button press, such as a drink that was sent, waits or was refused with the reason. It is
@@ -71,12 +71,8 @@ Names use a `Group: Name` prefix so related entities sort together.
 **Configuration**
 
 - `Machine:` Coffee Temperature, Auto-Off, Water Hardness, Energy Saving, Beep, PIN.
-- `User Profile:` Active, Create New. Names are read from the machine.
-- `BeanAdapt:` Active Profile, Roast, Taste, Grind Setting, Create New, Rename
-  Selected, Delete Selected. Profile names are read from the machine and the
-  active profile follows switches made on the TFT.
-- `Recipe:` Drink, Volume, Intensity, Write, Reset. Selecting a drink loads its
-  stored volume and intensity.
+- `User Profile:`, `BeanAdapt:` and `Recipe:` belonged to the factory firmware of the display. They send nothing, and Last Request shows
+  `Not available: the display has its own firmware`.
 
 **Diagnostic**
 
@@ -93,20 +89,23 @@ Names use a `Group: Name` prefix so related entities sort together.
   Since Brew Unit Cleaning.
 - Total Water Pumped in litres (`water` device class, usable in the Home
   Assistant water dashboard), water for black coffee, for coffee with milk and for milk steam,
-  Grounds Bin Counter Level, BeanAdapt recommended grind, Machine Serial, WiFi State (TFT).
+  Grounds Bin Counter Level, Machine Serial, WiFi State (TFT).
 
 The first four groups come from the state of the machine, which arrives with every change and once per second. Only changes are sent to
 Home Assistant.
 
-Undecoded operations of the display are logged once each.
+### Drinks
+
+Each drink has fixed amounts, those of the factory with its smallest cup, and a dose by its intensity.
+[`drinks.h`](components/ecam452/drinks.h) has the table. Remote control has to be on in the settings of the machine. Cancel Brew stops the
+running drink, also one that was started at the machine.
 
 ### Brew interlocks
 
 A drink is refused, with the reason in Last Request, when the machine is busy, the water tank or the
 grounds container is missing, the water is empty, the grounds container is full, or the drink needs an accessory
-that is not attached: hot milk drinks need the hot milk carafe, iced drinks and
-the `Cold Brew:` latte/cappuccino drinks the cold milk carafe, and hot water, tea
-and americano the water spout. Hot milk drinks are also refused while the milk
+that is not attached: drinks with hot milk need the hot milk carafe, drinks with
+cold milk the cold milk carafe, and hot water and tea the water spout. Hot milk drinks are also refused while the milk
 carafe needs cleaning.
 
 ### Beans
@@ -134,13 +133,40 @@ within 30 s and put it in again: the ESP32 remembers the installation, and the l
 The power board needs the loader, which a probe writes once. `cargo make ota` in `devices/coffee/ecam452` of OpenHAF writes the file, if both
 repositories are beside each other. Another file replaces it with `file: firmware.update` in the `update:` block, next to the YAML file.
 
-The packets and the installation run on a PC, too:
+### Firmware of the display board
+
+"Display Firmware" shows the version of the display. With a file `components/ecam452/display.update`, or another one with `file:`, the ESP32
+also offers and installs it:
+
+```yaml
+update:
+  - platform: ecam452
+    board: display
+    name: "Display Firmware"
+    file: display.update
+```
+
+1. Turn the machine off. The display must have power: if it has none, turn the machine on and off again.
+2. Press **Install** at "Display Firmware". It takes a few minutes, and the display stays dark meanwhile. No drink can be started.
+
+The display has room for two firmwares. The running one stays until the new one is complete, and comes back if the new one does not
+start. If the display or the ESP32 restarts meanwhile, the installation begins anew, at most three times. A display without any
+firmware gets this one by itself, at most three times after each start of the ESP32. Power board and display are installed one after the other. The power
+board has to have the version of the messages that this component knows, so install its firmware first.
+
+### Tests
+
+The packets, the drinks and both installations run on a PC, too:
 
 ```bash
 g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/installer_test.cpp -o installer_test
 ./installer_test components/ecam452/firmware.update
 g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/packet_test.cpp -o packet_test
 ./packet_test
+g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/display_installer_test.cpp -o display_installer_test
+./display_installer_test
+g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/drinks_test.cpp -o drinks_test
+./drinks_test
 ```
 
 ### Advanced
@@ -149,9 +175,7 @@ Machine Warnings has all alarms of the machine in words. The `binary_sensor:` pl
 accepts `tank_missing`, `container_missing`, `water_empty`, `milk_clean` and `water_above_mark` as
 separate entities.
 
-The hub (`id(ecam)`) also exposes calls for your own lambdas, e.g. `brew`,
-`read_recipe`, `write_favorites`, `read_beanadapt`, `write_beanadapt`,
-`calibrate_beanadapt`, `create_profile` and `delete_profile`. See
+The hub (`id(ecam)`) also exposes calls for your own lambdas, e.g. `brew`, `cancel`, `power_on` and `power_off`. See
 [`ecam452.h`](components/ecam452/ecam452.h).
 
 ### Hiding drink buttons without the accessory
@@ -176,8 +200,8 @@ card:
     - button.ecam452_hot_milk_hot_milk
 ```
 
-Repeat with `Cold Milk Carafe` for the iced drinks and `Water Spout` for hot
-water, tea and americano. Adjust the entity IDs to match your device name.
+Repeat with `Cold Milk Carafe` for the drinks with cold milk and `Water Spout` for hot
+water and tea. Adjust the entity IDs to match your device name.
 
 ## Repository layout
 
@@ -186,11 +210,13 @@ components/ecam452/
   __init__.py              hub config (uart, wlan_disable_pin)
   *.py                     entity platforms (sensor, select, button, ...)
   ecam452.h / .cpp         hub: UART I/O, polling, brewing, machine state
-  ecam452_profiles.cpp     recipes, user profiles, favourites, BeanAdapt
-  ecam452_protocol.h/.cpp  requests, brew table, state of the machine
+  ecam452_protocol.h/.cpp  requests, state of the machine
   packet.h                 packets of the power board
   installer.h              protocol of the loader of the power board
-  firmware_update.h/.cpp   update entity
+  firmware_update.h/.cpp   update entity of the power board
+  drinks.h                 drinks with their recipes
+  display_installer.h      protocol of the loader of the display board
+  display_update.h/.cpp    update entity of the display board
   ecam452_entities.h/.cpp  select / switch / button / number / text classes
 ecam452_base.yaml          ESPHome package with all entities
 ecam452.yaml               device config to copy
