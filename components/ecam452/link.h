@@ -123,12 +123,14 @@ class Link {
       this->baud_ = this->has_window_ && this->baud_ == FAST_BAUD ? SLOW_BAUD : FAST_BAUD;
       this->has_window_ = true;
       this->parser_.reset();
-      this->say_hello_(out, now);
-      if (this->baud_ == SLOW_BAUD && now - this->look_ms_ >= LOOK_MS) {
-        this->look_ms_ = now;
-        append_(out, Installer::frame('H', 0, {}));
+      if (this->baud_ != SLOW_BAUD || now - this->look_ms_ < LOOK_MS) {
+        this->say_hello_(out, now);
+        return out;
       }
-      return out;
+      // The loader takes a request only after a pause, so this window has no Hello.
+      this->look_ms_ = now;
+      this->hello_ms_ = now;
+      return Installer::frame('H', 0, {});
     }
     out.swap(this->acknowledgements_);
     // A firmware that only answers to a restart can be replaced, too.

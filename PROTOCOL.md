@@ -21,7 +21,8 @@ the end (COBS). The CRC-32/MPEG-2 covers kind, tag and content. A content has at
 
 The firmware has 2000000 baud, 8N1. The loader of the power board and a firmware with older messages have 500000 baud.
 
-- **Search:** after the start, and after 5 s without a packet, a Hello goes out at both rates in turn, one second each, 2000000 baud first.
+- **Search:** after the start, and after 5 s without a packet, a Hello goes out at both rates in turn, one second each, 2000000 baud first. Every 7 s the
+  loader is asked instead at 500000 baud, as one without a firmware answers only its own packets, and only after a pause of 30 ms.
 - **Versions:** the answer to Hello has the same layout in all versions. This component has version 3 of the messages. A firmware with another one
   gets only Hello, Restart and the updates of the display board.
 - **Requests:** one goes after the other. Without an answer for 200 ms it is repeated with the same tag, at most five times. The power board does

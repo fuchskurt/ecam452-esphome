@@ -184,6 +184,9 @@ void ECAM452::run_link_() {
     for (size_t i = 0; i < count; i++)
       this->on_event_(this->link_.receive(bytes[i], now));
   }
+  // The answer to a restart has given the port to the loader, which has a rate of its own.
+  if (this->install_ == Install::RUNNING)
+    return;
   const std::vector<uint8_t> out = this->link_.poll(now);
   this->use_baud_(this->link_.baud());
   if (!out.empty())

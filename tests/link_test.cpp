@@ -53,18 +53,17 @@ class Board {
       this->changed.push_back(number);
   }
   void receive(const Bytes &bytes) {
-    for (const uint8_t byte : bytes) {
-      Packet packet;
-      if (this->is_loader) {
-        this->raw_.push_back(byte);
-      } else if (this->parser_.receive(byte, packet)) {
-        this->take_(packet);
+    if (!this->is_loader) {
+      for (const uint8_t byte : bytes) {
+        Packet packet;
+        if (this->parser_.receive(byte, packet))
+          this->take_(packet);
       }
+      return;
     }
-    const Bytes look = Installer::frame('H', 0, {});
-    if (this->is_loader && std::search(this->raw_.begin(), this->raw_.end(), look.begin(), look.end()) != this->raw_.end()) {
+    // The loader leaves out everything that follows other bytes without a pause.
+    if (bytes == Installer::frame('H', 0, {})) {
       this->looks++;
-      this->raw_.clear();
       Bytes answer{'H' | 0x80, 0, 0, 1};
       const uint32_t crc = crc32(answer.data(), 4);
       for (int place = 0; place < 4; place++)
@@ -141,7 +140,6 @@ class Board {
 
   PacketParser parser_;
   Packet last_;
-  Bytes raw_;
   std::vector<uint16_t> group_;
   uint32_t state_ms_{0}, values_ms_{0};
   uint8_t values_tag_{0};
