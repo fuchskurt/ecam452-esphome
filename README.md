@@ -183,7 +183,8 @@ Without writing names, the blueprint [display_tiles.yaml](homeassistant/display_
    `https://github.com/fuchskurt/ecam452-esphome/blob/main/homeassistant/display_tiles.yaml`.
 2. Create an automation from it, choose the machine and the entities, and save. Each time it is saved the choice goes to the machine.
 
-- A touch switches `light`, `switch`, `cover`, `scene` and `script`. `sensor` and `binary_sensor` are only shown. Locks, alarm systems and all others
+- A touch switches `light`, `switch`, `cover`, `scene` and `script`. `sensor`, `binary_sensor` and `weather` are only shown, the weather with
+  its temperature and a symbol for its condition. Locks, alarm systems and all others
   are refused.
 - A question mark behind the name, such as `switch.boiler?`, lets the display ask before it switches. It always asks for a `cover` that is a
   door, a garage or a gate.

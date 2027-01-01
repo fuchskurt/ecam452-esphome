@@ -23,7 +23,7 @@ blueprint:
       selector: &tile
         entity:
           filter:
-            - domain: [light, switch, cover, scene, script, sensor, binary_sensor]
+            - domain: [light, switch, cover, scene, script, sensor, binary_sensor, weather]
     tile_2:
       name: Tile 2
       description: Below the large time.

@@ -103,7 +103,10 @@ void HomeTiles::watch_(Place &place) {
   own->entity = place.choice.entity;
   place.watched = own;
   this->subscribe_(own, "friendly_name", &TileState::name);
-  this->subscribe_(own, "unit_of_measurement", &TileState::unit);
+  const bool is_weather = place.choice.domain() == "weather";
+  this->subscribe_(own, is_weather ? "temperature_unit" : "unit_of_measurement", &TileState::unit);
+  if (is_weather)
+    this->subscribe_(own, "temperature", &TileState::temperature);
   this->subscribe_(own, "device_class", &TileState::device_class);
   this->subscribe_(own, "icon", &TileState::icon);
   this->subscribe_(own, nullptr, &TileState::state);
