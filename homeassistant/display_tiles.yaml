@@ -2,7 +2,8 @@ blueprint:
   name: Tiles on the display of the coffee machine
   description: >
     Chooses what the display of the ECAM452 shows in its standby, without writing the names of the entities. Saving the automation sends the
-    choice to the machine, which keeps it.
+    choice to the machine, which keeps it. The automation also switches what is touched at the display, so it has to stay on. The machine needs
+    no permission for actions.
   domain: automation
   author: fuchskurt
   source_url: https://github.com/fuchskurt/ecam452-esphome/blob/main/homeassistant/display_tiles.yaml
@@ -17,6 +18,7 @@ blueprint:
             - integration: esphome
     tile_1:
       name: Tile 1
+      description: Below the large time.
       default: ""
       selector: &tile
         entity:
@@ -24,22 +26,12 @@ blueprint:
             - domain: [light, switch, cover, scene, script, sensor, binary_sensor]
     tile_2:
       name: Tile 2
+      description: Below the large time.
       default: ""
       selector: *tile
     tile_3:
       name: Tile 3
-      default: ""
-      selector: *tile
-    tile_4:
-      name: Tile 4
-      default: ""
-      selector: *tile
-    tile_5:
-      name: Tile 5
-      default: ""
-      selector: *tile
-    tile_6:
-      name: Tile 6
+      description: Below the large time.
       default: ""
       selector: *tile
     careful:
@@ -56,6 +48,18 @@ blueprint:
       description: Reached with a swipe to the left. A page without tiles is left out.
       collapsed: true
       input:
+        tile_4:
+          name: Tile 4
+          default: ""
+          selector: *tile
+        tile_5:
+          name: Tile 5
+          default: ""
+          selector: *tile
+        tile_6:
+          name: Tile 6
+          default: ""
+          selector: *tile
         tile_7:
           name: Tile 7
           default: ""
@@ -68,6 +72,11 @@ blueprint:
           name: Tile 9
           default: ""
           selector: *tile
+    third_page:
+      name: Third page
+      description: Reached with a swipe to the left. A page without tiles is left out.
+      collapsed: true
+      input:
         tile_10:
           name: Tile 10
           default: ""
@@ -80,11 +89,6 @@ blueprint:
           name: Tile 12
           default: ""
           selector: *tile
-    third_page:
-      name: Third page
-      description: Reached with a swipe to the left. A page without tiles is left out.
-      collapsed: true
-      input:
         tile_13:
           name: Tile 13
           default: ""
@@ -97,6 +101,11 @@ blueprint:
           name: Tile 15
           default: ""
           selector: *tile
+    fourth_page:
+      name: Fourth page
+      description: Reached with a swipe to the left. A page without tiles is left out.
+      collapsed: true
+      input:
         tile_16:
           name: Tile 16
           default: ""
@@ -110,7 +119,7 @@ blueprint:
           default: ""
           selector: *tile
 
-mode: restart
+mode: queued
 
 triggers:
   # Saving an automation loads it again.
@@ -118,6 +127,11 @@ triggers:
     event_type: automation_reloaded
   - trigger: homeassistant
     event: start
+  - trigger: event
+    id: touch
+    event_type: esphome.ecam452_tile
+    event_data:
+      device_id: !input machine
 
 variables:
   machine: !input machine
@@ -143,18 +157,34 @@ variables:
     - !input tile_18
 
 actions:
-  - repeat:
-      for_each: "{{ tiles }}"
-      sequence:
-        - variables:
-            wanted: "{{ repeat.item ~ ('?' if repeat.item in careful else '') }}"
-            into: >-
-              {{ device_entities(machine) | select('search', '^text[.].*_display_tile_' ~ repeat.index ~ '$') | first | default('') }}
-        # What is there already is not written again.
-        - if: "{{ into != '' and states(into) not in ['unavailable', 'unknown', wanted] }}"
-          then:
-            - action: text.set_value
-              target:
-                entity_id: "{{ into }}"
-              data:
-                value: "{{ wanted }}"
+  - if:
+      - condition: trigger
+        id: touch
+    then:
+      # Only what was chosen above is switched.
+      - variables:
+          touched: "{{ trigger.event.data.entity_id }}"
+          wish: "{{ trigger.event.data.action }}"
+      - condition: template
+        value_template: >-
+          {{ touched in tiles and wish.split('.')[0] == touched.split('.')[0]
+             and wish in ['light.turn_on', 'light.turn_off', 'switch.turn_on', 'switch.turn_off', 'cover.toggle', 'scene.turn_on', 'script.turn_on'] }}
+      - action: "{{ wish }}"
+        target:
+          entity_id: "{{ touched }}"
+    else:
+      - repeat:
+          for_each: "{{ tiles }}"
+          sequence:
+            - variables:
+                wanted: "{{ repeat.item ~ ('?' if repeat.item in careful else '') }}"
+                into: >-
+                  {{ device_entities(machine) | select('search', '^text[.].*_display_tile_' ~ repeat.index ~ '$') | first | default('') }}
+            # What is there already is not written again.
+            - if: "{{ into != '' and states(into) not in ['unavailable', 'unknown', wanted] }}"
+              then:
+                - action: text.set_value
+                  target:
+                    entity_id: "{{ into }}"
+                  data:
+                    value: "{{ wanted }}"
