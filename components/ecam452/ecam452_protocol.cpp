@@ -24,7 +24,7 @@ namespace esphome::ecam452 {
 
 // The places are those of PROTOCOL.md.
 bool parse_state(const std::vector<uint8_t> &content, MachineState &out) {
-  if (content.size() < 43)
+  if (content.size() < 44)
     return false;
   const uint8_t *d = content.data();
   out.function = static_cast<Function>(d[0]);
@@ -35,6 +35,7 @@ bool parse_state(const std::vector<uint8_t> &content, MachineState &out) {
   out.accessory = d[5];
   out.tank_missing = (d[6] & 0x01) == 0;
   out.container_missing = (d[6] & 0x02) == 0;
+  out.water_low = d[6] & 0x04;
   out.water_above_mark = d[6] & 0x08;
   out.fault = d[7];
   out.alarms = le32(d + 8);
@@ -61,6 +62,7 @@ bool parse_state(const std::vector<uint8_t> &content, MachineState &out) {
   out.water = le16(d + 37);
   out.damaged_display = le16(d + 39);
   out.damaged_module = le16(d + 41);
+  out.refills = d[43];
   return true;
 }
 
@@ -133,6 +135,8 @@ const char *outcome_text(uint8_t outcome) {
       return "too little water";
     case Outcome::GROUNDS:
       return "no room in the grounds container";
+    case Outcome::FAULT:
+      return "a fault was open and is confirmed now, try again";
   }
   return "the machine does not tell why";
 }
@@ -216,30 +220,119 @@ std::string serial_text(const std::array<uint32_t, 5> &values) {
   return serial;
 }
 
-const char *question_text(uint8_t question) {
-  switch (question) {
+static const char *refit_text(const MachineState &state) {
+  if (state.tank_missing)
+    return "Put the water tank in";
+  if (state.container_missing)
+    return "Put the grounds container in";
+  switch (state.function) {
+    case Function::CLEAN_MILK:
+      return "Attach the milk carafe and turn its dial to Clean";
+    case Function::DESCALE:
+    case Function::EMPTY:
+    case Function::FILLING:
+    case Function::CHANGE_FILTER:
+    case Function::NO_WATER:
+      return "Attach the water spout";
+    case Function::DRINK:
+      return has_water(state.drink) ? "Attach the water spout" : "Attach the milk carafe again";
+    default:
+      return "Attach the accessory again";
+  }
+}
+
+static const char *confirm_text(const MachineState &state) {
+  if (state.has(ALARM_WATER_CIRCUIT))
+    return "Check the water tank and put it in firmly, then confirm";
+  switch (state.function) {
+    case Function::CLEAN_MILK:
+      return "Confirm to clean the milk carafe now";
+    case Function::DESCALE:
+      return "Confirm to go on with the descaling";
+    case Function::BLOCKED:
+    case Function::MISSING:
+    case Function::REMOVE_BREW_UNIT:
+      return "Take the brew unit out, rinse it with water and put it in, then confirm";
+    default:
+      return "Confirm the next step";
+  }
+}
+
+// The function decides, as the display does.
+const char *question_text(const MachineState &state) {
+  const bool is_rinsed = state.function == Function::DESCALE || state.function == Function::FILLING;
+  switch (state.question) {
     case 0:
       return "Nothing";
     case 2:
-      return "Fill the tank with fresh water";
+      if (is_rinsed)
+        return "Rinse the tank and fill it with fresh water, then confirm";
+      return state.function == Function::CHANGE_FILTER ? "Fill the tank, then confirm"
+                                                       : "Fill the tank, the program goes on by itself";
     case 3:
-      return "Empty the water tank";
+      return "Empty the water tank and put it in, then confirm";
     case 4:
-      return "Place an empty cup";
+      return "Place an empty cup, then confirm";
     case 5:
-      return "Take the cup away";
+      return "Take the cup away, then confirm";
     case 6:
-      return "Fill the tank and empty the grounds container";
+      if (state.tank_missing || state.container_missing)
+        return refit_text(state);
+      if (!state.has(ALARM_GROUNDS_FULL))
+        return "Fill the tank";
+      return state.water_low ? "Fill the tank and empty the grounds container"
+                             : "Empty the grounds container and leave it out for 10 s";
     case 7:
-      return "Add beans or ground coffee";
+      return state.has(ALARM_NO_COFFEE) ? "Fill in beans, then confirm" : "Fill in ground coffee, then confirm";
     case 8:
-      return "Take the tank out and check the brew unit";
+      return "Take the tank out, check the brew unit behind it and put the tank in";
     case 9:
-      return "Put tank, grounds container and accessory back";
+      return refit_text(state);
     case 10:
       return "The program is done, confirm it";
     default:
-      return "Confirm";
+      return confirm_text(state);
+  }
+}
+
+const char *Waking::follow(Function function, uint32_t now) {
+  if (function != Function::SWITCH_ON && (function != Function::STANDBY || this->has_begun))
+    return "the machine was turned off or does something else";
+  this->has_begun |= function == Function::SWITCH_ON;
+  return now - this->since >= (this->has_begun ? TIMEOUT_MS : BEGIN_MS) ? "the machine did not get ready" : nullptr;
+}
+
+const char *program_text(Function function) {
+  switch (function) {
+    case Function::SWITCH_ON:
+      return "Power on";
+    case Function::SWITCH_OFF:
+      return "Power off";
+    case Function::RINSE:
+      return "Rinse";
+    case Function::CLEAN_MILK:
+      return "Cleaning of the milk carafe";
+    case Function::DESCALE:
+      return "Descaling";
+    case Function::CHANGE_FILTER:
+      return "New filter";
+    case Function::EMPTY:
+      return "Emptying";
+    case Function::REMOVE_BREW_UNIT:
+      return "Removal of the brew unit";
+    default:
+      return "Program";
+  }
+}
+
+const char *preparation_text(Function function) {
+  switch (function) {
+    case Function::DESCALE:
+      return "Fill descaler and water into the tank, attach the water spout and place a vessel for 2 l, then confirm";
+    case Function::EMPTY:
+      return "Attach the water spout and place a vessel, then confirm";
+    default:
+      return nullptr;
   }
 }
 
@@ -308,6 +401,10 @@ std::string fault_text(uint8_t code) {
       return "Boiler sensor";
     case 0x2a:
       return "Boiler does not heat as expected";
+    case 0x40:
+      return "Something ran for too long";
+    case 0x41:
+      return "Switches of the water tank";
     default: {
       char text[16];
       snprintf(text, sizeof(text), "Code 0x%02x", code);

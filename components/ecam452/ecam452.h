@@ -190,10 +190,13 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void brew_shown_recipe();
   // Stop the running drink or program, also one that was started at the machine.
   void cancel();
-  void confirm() { this->act_(Act::CONFIRM, "Confirmation"); }
+  void confirm();
   // More of the last part of the drink.
   void more() { this->act_(Act::MORE, "More"); }
+  // Start a program. One that needs a preparation waits for confirm().
   void run(Function function);
+  // The water filter was taken out, and no new one follows.
+  void remove_filter();
   void power_on() { this->run(Function::SWITCH_ON); }
   void power_off() { this->run(Function::SWITCH_OFF); }
   void power_toggle();
@@ -253,7 +256,9 @@ class ECAM452 : public Component, public uart::UARTDevice {
   bool is_empty() const { return this->link_.is_empty(); }
   bool is_silent() const { return this->link_.is_silent(); }
   // Whether an installation waits since before the start of this ESP32.
-  bool is_install_waiting() const { return this->is_install_waiting_ && !this->is_installing(); }
+  bool is_install_waiting() const {
+    return this->is_install_waiting_ && !this->is_install_paused_ && !this->is_installing();
+  }
   // Forget it, for an ESP32 without a firmware for the power board.
   void forget_install() { this->remember_install_(false); }
   // Version, empty while it is not known.
@@ -313,6 +318,8 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void on_values_(const std::vector<uint8_t> &content);
   void update_wlan_pin_();
   void update_pending_brew_();
+  void update_pending_program_();
+  void publish_question_();
 
   // --- Entities ---
   void publish_state_();
@@ -351,6 +358,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   void seek_loader_again_();
   void end_install_(const char *error);
   void remember_install_(bool is_waiting);
+  void pause_install_();
 
   // --- State ---
   GPIOPin *wlan_pin_{nullptr};
@@ -367,6 +375,7 @@ class ECAM452 : public Component, public uart::UARTDevice {
   Install install_{Install::NONE};
   ESPPreferenceObject install_pref_;
   bool is_install_waiting_{false};
+  bool is_install_paused_{false};  // until the next start of this ESP32
   const uint8_t *file_{nullptr};
   size_t file_length_{0};
   uint8_t restarts_left_{0};
@@ -384,8 +393,12 @@ class ECAM452 : public Component, public uart::UARTDevice {
   struct {
     std::vector<uint8_t> content;  // empty = none
     std::string name;
-    uint32_t since;
+    Waking waking;
   } pending_brew_{};  // waits for the machine to turn on
+  struct PendingProgram {
+    Function function;  // READY = none
+    uint32_t since;
+  } pending_program_{Function::READY, 0};  // waits for the confirmation of its preparation
   uint32_t extraction_ms_{0};  // its start, 0 = none
 
   uint16_t bean_capacity_{420};

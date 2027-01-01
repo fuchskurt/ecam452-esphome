@@ -118,7 +118,7 @@ class Link {
     if (!this->is_silent_ && now - this->heard_ms_ >= SILENT_MS)
       this->seek(now);
     if (this->is_silent_) {
-      if (this->has_window_ && now - this->hello_ms_ < HELLO_MS)
+      if (this->has_window_ && now - this->hello_ms_ < WINDOW_MS)
         return out;
       this->baud_ = this->has_window_ && this->baud_ == FAST_BAUD ? SLOW_BAUD : FAST_BAUD;
       this->has_window_ = true;
@@ -151,6 +151,9 @@ class Link {
       this->is_empty_ = (state & Installer::WHOLE_BIT) == 0;
     if (!this->parser_.receive(byte, this->packet_))
       return Event::NONE;
+    // The loader of the display listens only for a moment after the start, so the Hello follows at once.
+    if (this->is_silent_)
+      this->hello_ms_ = now - HELLO_MS;
     this->heard_ms_ = now;
     this->is_silent_ = false;
     this->is_empty_ = false;
@@ -159,6 +162,8 @@ class Link {
 
  protected:
   static constexpr uint32_t HELLO_MS = 1000;
+  // Time at each rate of the search. An answer takes some ms.
+  static constexpr uint32_t WINDOW_MS = 150;
   // The power board sends its state every second.
   static constexpr uint32_t SILENT_MS = 5000;
   // Longer than the 5 s that a loader with a firmware waits.

@@ -10,6 +10,7 @@
 #include <map>
 #include <vector>
 
+#include "display_installer.h"
 #include "link.h"
 #include "values.h"
 
@@ -74,9 +75,11 @@ class Board {
   void step(uint32_t now) {
     if (this->is_loader)
       return;
-    if (now - this->state_ms_ >= 1000) {
+    // A change goes out at once.
+    if (now - this->state_ms_ >= (this->has_told_ == this->has_greeted ? 1000 : 100)) {
       this->state_ms_ = now;
-      this->send({KIND_STATE, static_cast<uint8_t>(this->has_greeted ? 1 : 0), Bytes(43)});
+      this->send({KIND_STATE, static_cast<uint8_t>(this->has_greeted ? 1 : 0), Bytes(44)});
+      this->has_told_ = this->has_greeted;
     }
     if (this->version != PROTOCOL_VERSION || !this->has_greeted)
       return;
@@ -144,6 +147,7 @@ class Board {
   uint32_t state_ms_{0}, values_ms_{0};
   uint8_t values_tag_{0};
   bool is_waiting_{false};
+  bool has_told_{false};
 };
 
 // Both ends of the cable.
@@ -328,6 +332,38 @@ static void test_restart() {
   CHECK(bench.board.hellos == 2 && bench.values.get(VALUE_HARDNESS) == 3);
 }
 
+// The plug was pulled for a display firmware that does not answer. Its loader listens for 500 ms after the first block
+// of the power board, whose start can have any distance to that of this ESP32.
+static bool reaches_display(uint32_t start) {
+  static const Bytes FILE(DISPLAY_FILE_HEAD + 1024);
+  Bench bench;
+  bench.now = 0;
+  bench.link.seek(0);
+  bench.board.is_on = false;
+  DisplayInstaller display;
+  DisplayOrder order;
+  order.load(DisplayOrder::RESUMES);
+  while (bench.now < start + 600) {
+    if (!bench.board.is_on && bench.now >= start)
+      bench.board.is_on = true;
+    bench.run(14);
+    const bool may_ask = bench.link.is_known() && bench.count(Event::STATE) > 0;
+    if (!display.is_running() && may_ask && order.is_due(false)) {
+      order.resume();
+      display.begin(FILE.data(), FILE.size(), bench.now);
+    }
+    if (!display.poll(bench.now, {may_ask, true}).empty() && display.is_running())
+      return bench.now < start + 500;
+  }
+  return false;
+}
+
+static void test_plug() {
+  scenario = "the loader of the display is reached after the plug was put in";
+  for (uint32_t start = 2000; start < 6000; start += 20)
+    CHECK(reaches_display(start));
+}
+
 static void test_loader() {
   scenario = "a loader without a firmware";
   Bench bench;
@@ -349,6 +385,7 @@ int main() {
   test_values();
   test_requests();
   test_restart();
+  test_plug();
   test_loader();
   if (failures != 0) {
     std::printf("%d checks failed\n", failures);

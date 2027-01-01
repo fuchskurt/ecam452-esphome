@@ -344,6 +344,10 @@ button:
     name: "Care: New Filter"
     icon: mdi:filter-plus
   - platform: ecam452
+    action: remove_filter
+    name: "Care: Filter Taken Out"
+    icon: mdi:filter-remove
+  - platform: ecam452
     action: empty
     name: "Care: Empty Water Circuit"
     icon: mdi:water-off

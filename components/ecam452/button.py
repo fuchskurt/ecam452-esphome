@@ -25,6 +25,7 @@ ACTIONS = {
     "change_filter": ButtonAction.CHANGE_FILTER,
     "empty": ButtonAction.EMPTY,
     "remove_brew_unit": ButtonAction.REMOVE_BREW_UNIT,
+    "remove_filter": ButtonAction.REMOVE_FILTER,
     "recipe_brew": ButtonAction.RECIPE_BREW,
     "recipe_write": ButtonAction.RECIPE_WRITE,
     "recipe_reset": ButtonAction.RECIPE_RESET,

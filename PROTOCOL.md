@@ -21,8 +21,9 @@ the end (COBS). The CRC-32/MPEG-2 covers kind, tag and content. A content has at
 
 The firmware has 2000000 baud, 8N1. The loader of the power board and a firmware with older messages have 500000 baud.
 
-- **Search:** after the start, and after 5 s without a packet, a Hello goes out at both rates in turn, one second each, 2000000 baud first. Every 7 s the
-  loader is asked instead at 500000 baud, as one without a firmware answers only its own packets, and only after a pause of 30 ms.
+- **Search:** after the start, and after 5 s without a packet, a Hello goes out at both rates in turn, 150 ms each, 2000000 baud first. Every 7 s the
+  loader is asked instead at 500000 baud, as one without a firmware answers only its own packets, and only after a pause of 30 ms. The first
+  packet that is understood gets a Hello at once, because the loader of the display board listens only for 500 ms after the start.
 - **Versions:** the answer to Hello has the same layout in all versions. This component has version 3 of the messages. A firmware with another one
   gets only Hello, Restart and the updates of the display board.
 - **Requests:** one goes after the other. Without an answer for 200 ms it is repeated with the same tag, at most five times. The power board does
@@ -58,6 +59,7 @@ An answer has the tag of its request and the kind plus `80`. Its first byte is t
 | 2       | another `07` waits for the display board | 7      | another accessory is needed          |
 | 3       | the display board did not answer in 1 s | 8       | the tank may not have enough water   |
 | 4       | a value is not valid                    | 9       | no room in the grounds container     |
+| 10      | the ready machine had a fault, which is acknowledged now: the next request can start | | |
 
 After a refused Set a Hello brings all values again, so that the entities show those of the power board.
 
@@ -81,7 +83,7 @@ power board, else 0.
 | 4      | question: 0 nothing, 1 confirmation, 2 fresh water, 3 empty tank, 4 empty cup, 5 no cup, 6 full tank and empty grounds container, 7 coffee, 8 brew unit, 9 parts in their places, 10 end of the program |
 | 5      | accessory: 0 none, 1 water spout, 2 hot milk, 4 hot milk in cleaning position, 5 not recognised, 6 cold milk, 7 cold milk in cleaning position |
 | 6      | `01` tank in place, `02` grounds container in place, `04` water low, `08` tank full, `10` brew unit home, `20` brew unit pressed |
-| 7      | fault code, else the last one                                                               |
+| 7      | fault that is present, else 0. The value 60 has the last one                                |
 | 8-11   | alarms, see `ecam452_protocol.h`                                                            |
 | 12     | loads: `01` motor up, `02` motor home, `04` boiler, `08` pump, `10` grinder, `20` auxiliary supply, `40` boiler valve, `80` outlet valve |
 | 13     | display board: 0 silent, 1 loader, 2 firmware                                               |
@@ -90,6 +92,7 @@ power board, else 0.
 | 23-32  | mains voltage in V, position of the brew unit, water of the pump job in ml, water above the low mark in ml, seconds until auto-off |
 | 33-38  | coffee in ml, milk in 0.1 s and water in ml of this drink                                   |
 | 39-42  | damaged messages of the display board and of this module                                    |
+| 43     | how often the hopper was filled up at the display, wrapping. Beans Left begins anew when it grows |
 
 The full power of the boiler is V² / 37.8 ohms.
 
@@ -102,7 +105,7 @@ without a record only asks for a sign of life. Nothing is read by a timer.
 | number            | values                                                                               |
 | ----------------- | ------------------------------------------------------------------------------------ |
 | 5, 16, 17         | water hardness, temperature of the coffee, auto-off                                  |
-| 18                | switches: bit 2 tones, bit 4 energy saving. A Set has only these bits                |
+| 18                | switches: bit 2 tones, bit 4 energy saving, bit 7 a water filter in the tank. A Set has only these bits |
 | 27                | radio module: bit 0 on, bit 1 remote control                                         |
 | 9000              | a byte each: active profile, active beans from 1 on or 0, brightness of the display in % |
 | 9001-9047         | changed recipes, 0 for a free place                                                  |
@@ -127,4 +130,4 @@ messages, and `components/ecam452/display_installer.h` uses them:
 - If the display does not answer for 15 s or does not restart, the installation is stored. `f5 01` then follows after the next start of the ESP32
   without a wait for the standby, because the loader listens for 500 ms.
 
-While WLAN is disabled in the settings of the machine, the power board drives the EN-Pin (J1A pin 7) high. The port stays open for updates.
+While remote control is set to `kein Modul` at the display, the power board drives the EN-Pin (J1A pin 7) high. The port stays open for updates.

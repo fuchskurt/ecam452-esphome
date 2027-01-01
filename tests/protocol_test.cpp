@@ -30,8 +30,9 @@ static void test_state() {
     content.push_back(byte_of(word, 0));
     content.push_back(byte_of(word, 1));
   }
+  content.push_back(9);
   MachineState state;
-  CHECK(content.size() == 43 && parse_state(content, state));
+  CHECK(content.size() == 44 && parse_state(content, state));
   CHECK(state.is_brewing() && state.is_on() && !state.is_ready() && state.drink == 8 && state.step == STEP_BREW);
   CHECK(state.progress == 42 && state.question == 4 && state.accessory == ACC_HOT_MILK && state.fault == 0x15);
   CHECK(!state.tank_missing && !state.container_missing && state.water_above_mark);
@@ -42,10 +43,10 @@ static void test_state() {
   CHECK(state.boiler == 92.5f && state.target == 93.0f && state.voltage == 231 && state.position == 480);
   CHECK(state.volume == 65 && state.water_left == 700 && state.until_off == 540);
   CHECK(state.coffee == 33 && state.milk == 20.5f && state.water == 0);
-  CHECK(state.damaged_display == 7 && state.damaged_module == 8);
+  CHECK(state.damaged_display == 7 && state.damaged_module == 8 && state.refills == 9 && !state.water_low);
   content.push_back(1);  // of a later version
   CHECK(parse_state(content, state));
-  content.resize(42);
+  content.resize(43);
   CHECK(!parse_state(content, state));
 }
 
@@ -105,6 +106,69 @@ static void test_texts() {
   CHECK(alarm_text(0, false) == "OK" && alarm_text(0, true) == "Grounds container missing");
   CHECK(reset_text(0x30) == "Power on" && fault_text(0x29) == "Boiler sensor");
   CHECK(std::string(function_text(Function::READY)) == "idle");
+  CHECK(std::string(outcome_text(10)) != outcome_text(11));
+  CHECK(fault_text(0x40) != fault_text(0x41) && fault_text(0x42) == "Code 0x42");
+}
+
+static void test_questions() {
+  MachineState state;
+  const auto text = [&state](Function function, uint8_t question) {
+    state.function = function;
+    state.question = question;
+    return std::string(question_text(state));
+  };
+  CHECK(text(Function::READY, 0) == "Nothing");
+  CHECK(text(Function::DRINK, 2) == "Fill the tank, the program goes on by itself");
+  CHECK(text(Function::DESCALE, 2).find("Rinse the tank") == 0);
+  CHECK(text(Function::DESCALE, 9) == "Attach the water spout");
+  state.drink = 8;
+  CHECK(text(Function::DRINK, 9) == "Attach the milk carafe again");
+  state.drink = 17;
+  CHECK(text(Function::DRINK, 9) == "Attach the water spout");
+  CHECK(text(Function::DRINK, 7) == "Fill in ground coffee, then confirm");
+  state.alarms = ALARM_NO_COFFEE;
+  CHECK(text(Function::DRINK, 7) == "Fill in beans, then confirm");
+  CHECK(text(Function::SWITCH_ON, 6) == "Fill the tank");
+  state.alarms = ALARM_GROUNDS_FULL;
+  CHECK(text(Function::SWITCH_ON, 6) == "Empty the grounds container and leave it out for 10 s");
+  state.container_missing = true;
+  CHECK(text(Function::SWITCH_ON, 6) == "Put the grounds container in");
+  state.tank_missing = true;
+  CHECK(text(Function::DRINK, 9) == "Put the water tank in");
+  // No question only says that something has to be confirmed.
+  for (const Function function : {Function::CLEAN_MILK, Function::DESCALE, Function::REMOVE_BREW_UNIT, Function::EMPTY})
+    CHECK(text(function, 1).size() > 10);
+  CHECK(preparation_text(Function::DESCALE) != nullptr && preparation_text(Function::EMPTY) != nullptr);
+  CHECK(preparation_text(Function::RINSE) == nullptr && preparation_text(Function::READY) == nullptr);
+}
+
+static void test_refills() {
+  const auto refilled = [](uint8_t before, uint8_t after) {
+    MachineState one, other;
+    one.refills = before;
+    other.refills = after;
+    return is_refilled(one, other);
+  };
+  CHECK(!refilled(3, 3) && refilled(3, 4) && refilled(255, 1));
+  // The power board has restarted.
+  CHECK(!refilled(3, 0));
+}
+
+static void test_waking() {
+  {
+    // The user cancels the switching on, and turns the machine on again later.
+    Waking waking{1000};
+    CHECK(waking.follow(Function::STANDBY, 1100) == nullptr);
+    CHECK(waking.follow(Function::SWITCH_ON, 1200) == nullptr);
+    CHECK(waking.follow(Function::STANDBY, 9000) != nullptr);
+  }
+  Waking waking{1000};
+  CHECK(waking.follow(Function::SWITCH_ON, 1200) == nullptr && waking.follow(Function::SWITCH_ON, 100000) == nullptr);
+  for (const Function function : {Function::SWITCH_OFF, Function::NO_WATER, Function::DESCALE, Function::START})
+    CHECK(waking.follow(function, 100000) != nullptr);
+  CHECK(waking.follow(Function::SWITCH_ON, 121000) != nullptr);
+  Waking asleep{1000};
+  CHECK(asleep.follow(Function::STANDBY, 5999) == nullptr && asleep.follow(Function::STANDBY, 6000) != nullptr);
 }
 
 int main() {
@@ -113,6 +177,9 @@ int main() {
   test_names();
   test_values();
   test_texts();
+  test_questions();
+  test_refills();
+  test_waking();
   if (failures != 0) {
     std::printf("%d checks failed\n", failures);
     return EXIT_FAILURE;

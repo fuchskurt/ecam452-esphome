@@ -63,7 +63,7 @@ display, and checks each request.
 - One button per drink, grouped as `Cold Brew:`, `Coffee:`, `Hot Milk:`, `Cold Milk:` and `Water:`.
 - Cancel Brew stops the running drink or program, also one that was started at the machine. More gives more of the last part of a drink while
   Brew Phase is `More Possible`. Confirm answers the question in Waiting For.
-- `Care:` Rinse, Clean Milk Carafe, Descale, New Filter, Empty Water Circuit, Remove Brew Unit.
+- `Care:` Rinse, Clean Milk Carafe, Descale, New Filter, Filter Taken Out, Empty Water Circuit, Remove Brew Unit, see [Care](#care).
 - Status: Brew Progress, Machine State, Running Drink, Attached Accessory, Water Level, Machine Warnings, Brewing, Ready to Brew, Grounds
   Container Full, Descaling Due, Filter Used Up, Beans Empty, Machine Fault.
 - Brew Phase: heating, grinding, pressing, pre-infusion, extraction, milk, water, rinsing, dripping and so on.
@@ -95,7 +95,7 @@ display, and checks each request.
   Since Brew Unit Cleaning.
 - Total Water Pumped in litres (`water` device class, usable in the Home
   Assistant water dashboard), water for black coffee, for coffee with milk and for milk steam,
-  Grounds Bin Counter Level, Machine Serial, WiFi State (TFT).
+  Grounds Bin Counter Level, Machine Serial, WiFi State (TFT), which is `Disabled` while remote control is set to `kein Modul` at the display.
 
 ### Remote control
 
@@ -114,12 +114,29 @@ button:
     name: "Coffee: Large Espresso"
 ```
 
-A machine in standby turns on first, and the drink follows once it is ready. It is given up after 2 minutes, or if the machine is turned
-off meanwhile.
+A machine in standby turns on first, and the drink follows once it is ready. It is given up after 2 minutes, or as soon as the
+machine is turned off or does something else.
 
 The power board refuses a drink, with the reason in Last Request, if the machine is not ready, the display has no working firmware, another
 accessory is needed, the tank may not have enough water or the grounds container has no room. Drinks with hot milk need the hot milk carafe,
 those with cold milk the cold milk carafe, and hot water and tea the water spout.
+
+### Care
+
+The machine has to be on and ready. Each program except Descale and Empty Water Circuit starts at once, so prepare it first:
+
+| Button              | Before                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| Rinse               | Place a vessel under the outlets                                                                |
+| Clean Milk Carafe   | Attach the milk carafe, turn its dial to Clean and place a vessel                               |
+| Descale             | Fill descaler and water into the tank, attach the water spout and place a vessel for 2 l. It takes some minutes and needs fresh water later. **It cannot be taken back: the machine goes on with it at each start until it is done** |
+| New Filter          | Put the filter into the tank, attach the water spout and place a vessel                         |
+| Filter Taken Out    | Nothing flows. The machine then counts the limescale as without a filter                        |
+| Empty Water Circuit | Attach the water spout and place a vessel. It asks for an empty tank later                      |
+| Remove Brew Unit    | The machine moves the brew unit to where it can be taken out                                    |
+
+Descale and Empty Water Circuit first show in Waiting For what has to be ready. They begin with Confirm, and Cancel Brew or 10 minutes
+without an answer end them.
 
 ### Recipes
 
@@ -142,7 +159,7 @@ frees the place.
 
 The machine has no sensor for its beans. Beans Empty turns on only when a drink stops because the
 puck is too thin. Beans Left is calculated: press Beans Refilled after filling the hopper up, then
-the coffee from the grinder is subtracted, as the machine counts it.
+the coffee from the grinder is subtracted, as the machine counts it. The key `Aufgefüllt` at the display does the same.
 Beans Low turns on below 50 g. Set `bean_capacity` to the grams of a full hopper. When a drink stopped without beans, Beans Left is 0 until the next coffee, which counts
 as a refill.
 
@@ -161,7 +178,8 @@ is shown.
 
 All loads stay off during the installation. If the plug is pulled meanwhile, the ESP32 begins again when the machine has power, at most
 three times by itself and then with **Install**. If the machine does not answer or does not restart, press **Install**, pull the plug
-within 30 s and put it in again: the ESP32 remembers the installation, and the loader listens for 4 s.
+within 30 s and put it in again: the ESP32 remembers the installation, and the loader listens for 4 s. A machine that cannot be turned off is
+replaced in the same way, and then there is no hurry: Last Request shows `Update waits`.
 
 The power board needs the loader, which a probe writes once. `cargo make ota` in `devices/coffee/ecam452` of OpenHAF writes the file, if both
 repositories are beside each other. Another file replaces it with `file: firmware.update` in the `update:` block, next to the YAML file.
@@ -199,7 +217,7 @@ The messages, the connection and both installations run on a PC, too:
 
 ```bash
 g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/installer_test.cpp -o installer_test
-./installer_test components/ecam452/firmware.update
+./installer_test
 g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/packet_test.cpp -o packet_test
 ./packet_test
 g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/display_installer_test.cpp -o display_installer_test
@@ -209,6 +227,8 @@ g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/protocol_test.cpp compon
 g++ -std=c++17 -Wall -Wextra -Icomponents/ecam452 tests/link_test.cpp components/ecam452/ecam452_protocol.cpp -o link_test
 ./link_test
 ```
+
+`installer_test` also takes files of `cargo make ota` and installs them.
 
 ### Advanced
 

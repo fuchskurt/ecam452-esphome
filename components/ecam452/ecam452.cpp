@@ -25,7 +25,7 @@ namespace esphome::ecam452 {
 
 static const char *const TAG = "ecam452";
 
-static constexpr uint32_t WAKE_TIMEOUT_MS = 120000;  // standby -> ready, with heating and rinse
+static constexpr uint32_t PREPARATION_MS = 600000;  // for the preparation of a program
 static constexpr uint32_t REQUEST_SHOWN_MS = 60000;
 static constexpr uint32_t WLAN_OFF_HOLD_MS = 3000;  // keep a short EN-Pin pulse visible
 // The loader of the display goes on with its firmware after 500 ms, and a question would keep it.
@@ -135,6 +135,7 @@ void ECAM452::loop() {
   this->run_link_();
   this->update_wlan_pin_();
   this->update_pending_brew_();
+  this->update_pending_program_();
   this->run_display_();
 }
 
@@ -247,6 +248,7 @@ void ECAM452::on_lost_() {
   this->is_lost_ = true;
   this->has_state_ = false;
   this->pending_brew_.content.clear();
+  this->pending_program_.function = Function::READY;
   publish(this->machine_state_text_sensor_, "not connected");
 }
 
@@ -282,7 +284,8 @@ void ECAM452::on_answer_(const Request &request, const std::vector<uint8_t> &con
         this->has_restarted_ = true;
         this->begin_loader_(RESTART_MS);
       } else {
-        this->end_install_("the machine is not in standby, or still stores its settings");
+        this->install_ = Install::NONE;
+        this->pause_install_();
       }
       return;
     case Kind::RECIPE: {
@@ -380,7 +383,7 @@ void ECAM452::brew_(std::vector<uint8_t> content, uint8_t drink) {
     return;
   }
   this->tell_request(name + " waits until the machine is ready");
-  this->pending_brew_ = {std::move(content), name, millis()};
+  this->pending_brew_ = {std::move(content), name, {millis(), !is_standby}};
   if (is_standby)
     this->power_on();
 }
@@ -392,16 +395,40 @@ void ECAM452::update_pending_brew_() {
   const char *reason = nullptr;
   if (this->state_.is_ready()) {
     this->ask_(Kind::BREW, std::move(this->pending_brew_.content), this->pending_brew_.name);
-  } else if (this->state_.function == Function::SWITCH_OFF) {
-    reason = "the machine was turned off";
-  } else if (millis() - this->pending_brew_.since >= WAKE_TIMEOUT_MS) {
-    reason = "the machine did not get ready";
   } else {
-    return;
+    reason = this->pending_brew_.waking.follow(this->state_.function, millis());
+    if (reason == nullptr)
+      return;
   }
   this->pending_brew_.content.clear();
   if (reason != nullptr)
     this->tell_request(this->pending_brew_.name + " given up: " + reason);
+}
+
+// A program with a preparation begins only if the machine is ready all the time.
+void ECAM452::update_pending_program_() {
+  PendingProgram &pending = this->pending_program_;
+  if (pending.function == Function::READY)
+    return;
+  const bool is_late = millis() - pending.since >= PREPARATION_MS;
+  if (this->state_.is_ready() && !is_late)
+    return;
+  const char *name = program_text(pending.function);
+  pending.function = Function::READY;
+  this->publish_question_();
+  this->tell_request(std::string(name) + " given up: " +
+                     (is_late ? "nobody has confirmed it" : "the machine is not ready any more"));
+}
+
+void ECAM452::confirm() {
+  if (this->pending_program_.function == Function::READY) {
+    this->act_(Act::CONFIRM, "Confirmation");
+    return;
+  }
+  const Function function = this->pending_program_.function;
+  this->pending_program_.function = Function::READY;
+  this->publish_question_();
+  this->ask_(Kind::RUN, {static_cast<uint8_t>(function)}, program_text(function));
 }
 
 void ECAM452::cancel() {
@@ -410,42 +437,45 @@ void ECAM452::cancel() {
     this->tell_request(this->pending_brew_.name + " cancelled");
     return;
   }
+  if (this->pending_program_.function != Function::READY) {
+    this->tell_request(std::string(program_text(this->pending_program_.function)) + " cancelled");
+    this->pending_program_.function = Function::READY;
+    this->publish_question_();
+    return;
+  }
   this->act_(Act::STOP, "Stop");
 }
 
 void ECAM452::act_(Act act, const std::string &name) { this->ask_(Kind::ACT, {static_cast<uint8_t>(act)}, name); }
 
 void ECAM452::run(Function function) {
-  const char *name = "Program";
-  switch (function) {
-    case Function::SWITCH_ON:
-      name = "Power on";
-      break;
-    case Function::SWITCH_OFF:
-      name = "Power off";
-      break;
-    case Function::RINSE:
-      name = "Rinse";
-      break;
-    case Function::CLEAN_MILK:
-      name = "Cleaning of the milk carafe";
-      break;
-    case Function::DESCALE:
-      name = "Descaling";
-      break;
-    case Function::CHANGE_FILTER:
-      name = "New filter";
-      break;
-    case Function::EMPTY:
-      name = "Emptying";
-      break;
-    case Function::REMOVE_BREW_UNIT:
-      name = "Removal of the brew unit";
-      break;
-    default:
-      break;
+  const char *name = program_text(function);
+  const char *preparation = preparation_text(function);
+  if (preparation == nullptr) {
+    this->ask_(Kind::RUN, {static_cast<uint8_t>(function)}, name);
+    return;
   }
-  this->ask_(Kind::RUN, {static_cast<uint8_t>(function)}, name);
+  const char *reason = this->refusal_();
+  if (reason == nullptr && !this->state_.is_ready())
+    reason = "turn the machine on and wait until it is ready";
+  if (reason == nullptr && (this->values_.get(VALUE_RADIO) & RADIO_REMOTE) == 0)
+    reason = outcome_text(static_cast<uint8_t>(Outcome::FORBIDDEN));
+  if (reason != nullptr) {
+    this->tell_request(std::string(name) + " refused: " + reason);
+    return;
+  }
+  this->pending_program_ = {function, millis()};
+  this->publish_question_();
+  this->tell_request(std::string(name) + " waits: " + preparation);
+}
+
+void ECAM452::remove_filter() {
+  if ((this->values_.get(VALUE_SWITCHES) & SWITCH_FILTER) == 0) {
+    this->tell_request("Removal of the filter refused: the machine knows no filter");
+    return;
+  }
+  this->set_switch_(SWITCH_FILTER, false);
+  this->tell_request("The water filter is taken out");
 }
 
 void ECAM452::power_toggle() { this->run(this->state_.is_standby() ? Function::SWITCH_ON : Function::SWITCH_OFF); }
@@ -462,7 +492,7 @@ void ECAM452::set_(uint16_t first, const std::vector<uint32_t> &values) {
   // The power board keeps the other switches by itself.
   std::vector<uint32_t> sent = values;
   if (first == VALUE_SWITCHES)
-    sent[0] &= SWITCH_TONES | SWITCH_SAVING;
+    sent[0] &= SWITCHES;
   if (!this->ask_(Kind::SET, set_content(first, sent), "Setting"))
     return;
   // The power board tells the change, too. A next one may come before.
@@ -622,6 +652,10 @@ void ECAM452::on_state_(const MachineState &p) {
     this->bean_count_pref_.save(&this->bean_count_);
     this->publish_beans_left_();
   }
+  if (!is_first && is_refilled(before, p)) {
+    ESP_LOGI(TAG, "The hopper was filled up at the display");
+    this->beans_refilled();
+  }
   if (is_first || p.display != before.display)
     this->display_.look(millis(), p.display == DisplayBoard::LOADER ? DISPLAY_LOADER_MS : 0);
 
@@ -632,8 +666,9 @@ void ECAM452::on_state_(const MachineState &p) {
   }
   if (p.step != before.step && p.step != 0)
     ESP_LOGI(TAG, "Step: %s", step_text(p.step));
-  if (p.question != before.question && p.question != 0)
-    ESP_LOGI(TAG, "The machine waits: %s", question_text(p.question));
+  const char *const question = question_text(p);
+  if (p.question != 0 && (before.question == 0 || question != question_text(before)))
+    ESP_LOGI(TAG, "The machine waits: %s", question);
   if (is_first || p.accessory != before.accessory)
     ESP_LOGI(TAG, "Accessory: %s", accessory_name(p.accessory));
   const std::string warnings = alarm_text(p.alarms, p.container_missing);
@@ -647,14 +682,20 @@ void ECAM452::on_state_(const MachineState &p) {
   this->publish_state_();
 }
 
+// What the running program waits for, or the preparation of the next one.
+void ECAM452::publish_question_() {
+  const char *const preparation = preparation_text(this->pending_program_.function);
+  publish(this->waiting_for_text_sensor_, preparation != nullptr ? preparation : question_text(this->state_));
+  publish(this->waiting_binary_sensor_, preparation != nullptr || this->state_.question != 0);
+}
+
 void ECAM452::publish_state_() {
   const MachineState &p = this->state_;
   publish(this->machine_state_text_sensor_, function_text(p.function));
   publish(this->running_drink_text_sensor_, this->drink_name_(p.drink));
   publish(this->accessory_text_sensor_, accessory_name(p.accessory));
   publish(this->brew_phase_text_sensor_, step_text(p.step));
-  publish(this->waiting_for_text_sensor_, question_text(p.question));
-  publish(this->waiting_binary_sensor_, p.question != 0);
+  this->publish_question_();
   // The machine has the last word, so that a refused command jumps back.
   if (this->power_switch_ != nullptr)
     this->power_switch_->publish_state(p.is_on());
@@ -672,7 +713,6 @@ void ECAM452::publish_state_() {
   publish(this->beans_empty_binary_sensor_, p.has(ALARM_NO_COFFEE));
   publish(this->fault_binary_sensor_, p.has(ALARMS_FAULT));
   publish(this->warnings_text_sensor_, alarm_text(p.alarms, p.container_missing));
-  publish(this->last_fault_text_sensor_, fault_text(p.fault));
   publish(this->water_level_text_sensor_, p.tank_missing               ? "Tank missing"
                                           : p.has(ALARM_WATER_EMPTY) ? "Empty"
                                           : p.water_above_mark         ? "Above level 1"
@@ -857,6 +897,9 @@ void ECAM452::publish_value_(uint16_t number) {
       publish(this->beep_switch_, (value(number) & SWITCH_TONES) != 0, "Tones");
       publish(this->energy_saving_switch_, (value(number) & SWITCH_SAVING) != 0, "Energy saving");
       break;
+    case VALUE_FAULT:
+      publish(this->last_fault_text_sensor_, fault_text(value(number)));
+      break;
     case VALUE_RADIO:
       publish(this->remote_control_binary_sensor_, (value(number) & RADIO_REMOTE) != 0);
       break;
@@ -981,10 +1024,11 @@ bool ECAM452::install(const uint8_t *file, size_t length) {
   }
   // A firmware with other messages checks it itself.
   if (this->has_state_ && !this->state_.is_standby()) {
-    this->tell_request("Update refused: turn the machine off first");
+    this->pause_install_();
     return false;
   }
   ESP_LOGI(TAG, "Installing a firmware on the power board");
+  this->is_install_paused_ = false;
   this->file_ = file;
   this->file_length_ = length;
   this->pending_brew_.content.clear();
@@ -1008,6 +1052,14 @@ void ECAM452::remember_install_(bool is_waiting) {
   this->is_install_waiting_ = is_waiting;
   this->install_pref_.save(&this->is_install_waiting_);
   global_preferences->sync();
+}
+
+// A machine that does not get into standby can still be replaced: its loader listens after the plug was put in, and
+// this ESP32 then begins with the loader.
+void ECAM452::pause_install_() {
+  this->remember_install_(true);
+  this->is_install_paused_ = true;
+  this->tell_request("Update waits: turn the machine off and press Install again, or pull its plug and put it in again");
 }
 
 void ECAM452::begin_restart_() {

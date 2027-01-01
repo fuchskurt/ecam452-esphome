@@ -73,6 +73,7 @@ enum class ButtonAction : uint8_t {
   CHANGE_FILTER,
   EMPTY,
   REMOVE_BREW_UNIT,
+  REMOVE_FILTER,
   RECIPE_BREW,
   RECIPE_WRITE,
   RECIPE_RESET,

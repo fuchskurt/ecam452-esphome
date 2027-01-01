@@ -58,6 +58,7 @@ enum class Outcome : uint8_t {
   ACCESSORY = 7,
   WATER = 8,
   GROUNDS = 9,
+  FAULT = 10,
 };
 // Why a request was refused.
 const char *outcome_text(uint8_t outcome);
@@ -94,6 +95,7 @@ static constexpr uint16_t VALUE_GROUNDS = 20;
 static constexpr uint16_t VALUE_LIMESCALE = 22;
 static constexpr uint16_t VALUE_RADIO = 27;
 static constexpr uint16_t VALUE_FILTER = 30;
+static constexpr uint16_t VALUE_FAULT = 60;
 static constexpr uint16_t VALUE_SERIAL = 500;
 static constexpr uint16_t VALUE_GROUND = 8001;
 static constexpr uint16_t VALUE_CHOICES = 9000;  // active profile, active beans, brightness: a byte each
@@ -103,9 +105,12 @@ static constexpr uint16_t VALUE_BEANS = 9072;
 static constexpr uint16_t SHARE = 6;  // values of a profile, and of beans
 static constexpr uint8_t PROFILES = 4;
 static constexpr uint8_t BEANS = 4;
-// Bits of VALUE_SWITCHES, and the one of VALUE_RADIO for remote control.
+// Bits of VALUE_SWITCHES, the last one for a water filter in the tank, and the one of VALUE_RADIO for remote control.
 static constexpr uint32_t SWITCH_TONES = 0x04;
 static constexpr uint32_t SWITCH_SAVING = 0x10;
+static constexpr uint32_t SWITCH_FILTER = 0x80;
+// Bits that a request sets.
+static constexpr uint32_t SWITCHES = SWITCH_TONES | SWITCH_SAVING | SWITCH_FILTER;
 static constexpr uint32_t RADIO_REMOTE = 0x02;
 
 // Flow meter pulses: 17 for 8 ml with the pump at full power, 9 for 1 ml with steam, and 0.4 ml as the mean of all.
@@ -217,8 +222,8 @@ struct MachineState {
   uint8_t progress{0};
   uint8_t question{0};  // what the program waits for, 0 = nothing
   uint8_t accessory{0};
-  bool tank_missing{false}, container_missing{false}, water_above_mark{false};
-  uint8_t fault{0};  // code, 0 = none; the last one while there is none
+  bool tank_missing{false}, container_missing{false}, water_low{false}, water_above_mark{false};
+  uint8_t fault{0};  // code, 0 = none
   uint32_t alarms{0};
   // Loads that are on.
   bool motor{false}, pump{false}, grinder{false}, valve_boiler{false}, valve_outlet{false};
@@ -237,6 +242,7 @@ struct MachineState {
   float milk{0};                    // s of this drink
   uint16_t water{0};                // ml of this drink
   uint16_t damaged_display{0}, damaged_module{0};
+  uint8_t refills{0};  // how often the hopper was filled up at the display, wrapping
 
   bool has(uint32_t alarm) const { return (this->alarms & alarm) != 0; }
   bool is_standby() const { return this->function == Function::STANDBY; }
@@ -246,13 +252,33 @@ struct MachineState {
   // Power of the heater in W, from the voltage and the resistance the machine calculates with.
   float heater_power() const { return this->heater_level * 0.01f * this->voltage * this->voltage / 37.786f; }
 };
+// Wait of a drink for a machine that turns on.
+struct Waking {
+  static constexpr uint32_t TIMEOUT_MS = 120000;  // standby -> ready, with heating and rinse
+  static constexpr uint32_t BEGIN_MS = 5000;      // until a machine in standby begins
+  uint32_t since{0};
+  bool has_begun{false};  // the machine has turned on since then
+
+  // Why the machine will not get ready, nullptr while it still may. Nobody expects a drink that comes later.
+  const char *follow(Function function, uint32_t now);
+};
+
 // False for a content that is too short.
 bool parse_state(const std::vector<uint8_t> &content, MachineState &out);
 const char *function_text(Function function);
 // The step of the running program, "None" without one.
 const char *step_text(uint8_t step);
 // What the user has to do, "Nothing" while no program waits.
-const char *question_text(uint8_t question);
+const char *question_text(const MachineState &state);
+// Name of a program that a user can start.
+const char *program_text(Function function);
+// What has to be ready before a program, nullptr for one that begins without a question.
+const char *preparation_text(Function function);
+// Whether the hopper was filled up at the display between two states. A restart of the power board begins at 0 again.
+inline bool is_refilled(const MachineState &before, const MachineState &after) {
+  const uint8_t count = after.refills - before.refills;
+  return count > 0 && count < 0x80;
+}
 const char *accessory_name(uint8_t accessory);
 const char *display_text(DisplayBoard display);
 std::string fault_text(uint8_t code);
