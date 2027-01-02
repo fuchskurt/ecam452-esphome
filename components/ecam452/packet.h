@@ -35,7 +35,7 @@ struct Packet {
 static constexpr size_t CONTENT_MAX = 180;
 
 // CRC-32/MPEG-2, which the power board calculates in hardware.
-inline uint32_t packet_crc(const std::vector<uint8_t> &bytes, size_t length) {
+inline uint32_t packet_crc(const uint8_t *bytes, size_t length) {
   uint32_t crc = 0xFFFFFFFF;
   for (size_t i = 0; i < length; i++) {
     crc ^= static_cast<uint32_t>(bytes[i]) << 24;
@@ -43,6 +43,9 @@ inline uint32_t packet_crc(const std::vector<uint8_t> &bytes, size_t length) {
       crc = (crc << 1) ^ ((crc >> 31) ? 0x04C11DB7 : 0);
   }
   return crc;
+}
+inline uint32_t packet_crc(const std::vector<uint8_t> &bytes, size_t length) {
+  return packet_crc(bytes.data(), length);
 }
 
 inline std::vector<uint8_t> encode_packet(const Packet &packet) {

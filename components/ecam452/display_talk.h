@@ -15,7 +15,7 @@
  */
 #pragma once
 
-// Talk with the firmware of the display board: tiles, versions, updates and pictures, see docs/display-module.md of its
+// Talk with the firmware of the display board: tiles, versions, updates and pictures, see docs/display/module.md of its
 // firmware. This file has no dependency on ESPHome, so that it can be tested on a PC.
 
 #include "ecam452_protocol.h"

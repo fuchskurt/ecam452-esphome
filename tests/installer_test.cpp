@@ -17,7 +17,7 @@
 // Test of installer.h on a PC against a model of the loader, see docs/update.md of the firmware.
 //
 //   g++ -std=c++17 -Wall -Wextra -O0 -Icomponents/ecam452 tests/installer_test.cpp -o installer_test
-//   ./installer_test components/ecam452/firmware.update
+//   ./installer_test power.update
 
 #include <algorithm>
 #include <cstdio>
@@ -125,7 +125,7 @@ class Loader {
   }
 };
 
-// A file as `cargo make ota` makes it.
+// A file for the power board.
 static std::vector<uint8_t> file_of(const std::vector<uint8_t> &firmware) {
   std::vector<uint8_t> file{'E', 'C', 'M', 'U', 1, 2, 3, 0};
   const uint32_t words[2] = {static_cast<uint32_t>(firmware.size()), crc32(firmware.data(), firmware.size())};

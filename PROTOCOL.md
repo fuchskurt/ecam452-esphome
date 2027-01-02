@@ -1,11 +1,12 @@
-# Protocol between the ESP32 and the power board
+# Protocols of the ESP32
 
-De'Longhi Eletta Explore ECAM450/ECAM452 with [our own firmware](https://github.com/fuchskurt/OpenHAF/tree/main/devices/coffee/ecam452) on the power board (STM32)
-and on the display board, and an ESP32-C6 in place of the factory WiFi module. The factory firmware does not know this protocol.
+The ESP32-C6 in the De'Longhi Eletta Explore ECAM450/ECAM452 talks to [OpenHAF](https://github.com/fuchskurt/OpenHAF/tree/main/devices/coffee/ecam452)
+on the power board over UART, and to the display board through the power board. Firmware and pictures come from a [release](#releases) on a web
+server.
 
-The power board is the centre: it has the recipes, profiles, beans, favourites and settings. Display board and ESP32 are two equal clients.
+The power board stores the recipes, profiles, beans, favourites and settings. The display board and the ESP32 are two equal clients.
 [protocol.md](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/protocol.md) of the firmware has all numbers, limits and
-drinks. This page has what the component uses of it.
+drinks. This page describes what the component uses.
 
 ## Packets
 
@@ -13,31 +14,29 @@ drinks. This page has what the component uses of it.
 00 <kind> <tag> <content> <CRC-32> 00
 ```
 
-The body between the zeros has none itself: a code byte in front of it and in the place of each zero tells the distance to the next one, or to
-the end (COBS). The CRC-32/MPEG-2 covers kind, tag and content. A content has at most 180 bytes, numbers are little endian.
-`components/ecam452/packet.h` has both directions.
+The body between the zeros is COBS-encoded. The CRC-32/MPEG-2 covers kind, tag and content. A content has at most 180 bytes, numbers are
+little-endian. Implementation: `components/ecam452/packet.h`.
 
 ## Connection
 
-The firmware has 2000000 baud, 8N1. The loader of the power board and a firmware with older messages have 500000 baud.
+The firmware uses 2000000 baud, 8N1. The bootloader of the power board and firmware with older messages use 500000 baud. Implementation:
+`components/ecam452/link.h`.
 
-- **Search:** after the start, and after 5 s without a packet, a Hello goes out at both rates in turn, 60 ms each, 2000000 baud first. Every 7 s the
-  loader is asked instead at 500000 baud, as one without a firmware answers only its own packets, and only after a pause of 30 ms. The first
-  packet that is understood gets a Hello at once, because the loader of the display board listens only for 500 ms after the start.
-- **Versions:** the answer to Hello has the same layout in all versions. This component has version 1 of the messages. A firmware with another one
-  gets only Hello, Restart and the updates of the display board.
-- **Requests:** one goes after the other. Without an answer for 200 ms it is repeated with the same tag, at most five times. The power board does
-  it once for its tag, so a repeated Brew makes one drink.
-- **Restart of the power board:** a state with the tag 0 asks for a Hello. All values come again after it.
-- **Loader:** it has [packets of its own](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/update.md), see
-  `components/ecam452/installer.h`. It listens for 500 ms after a restart, and for 4 s after the supply came on. An update sends the Restart at the
-  rate of the firmware and everything for the loader at 500000 baud. Then the search begins again.
-
-`components/ecam452/link.h` has all of it but the update.
+- **Search:** after the start, and after 5 s without a packet, a Hello is sent at both rates in turn, 60 ms each, starting with 2000000 baud. Every 7 s
+  the bootloader is queried at 500000 baud instead, as it only answers its own packets, and only after a pause of 30 ms. The first valid
+  packet is answered with a Hello at once, as the bootloader of the display board only listens for 500 ms after the start.
+- **Versions:** the answer to Hello has the same layout in all versions. This component supports version 1 of the messages. Firmware with another
+  version only gets Hello and Restart.
+- **Requests:** they are sent one after the other. Without an answer within 200 ms a request is repeated with the same tag, up to five times. The
+  power board executes each tag once, so a repeated Brew makes one drink.
+- **Restart of the power board:** a state with the tag 0 requests a Hello, after which all values are sent again.
+- **Bootloader:** it has [packets of its own](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/update.md), see
+  `components/ecam452/installer.h`. It listens for 500 ms after a restart and for 4 s after power-up. An update sends the Restart at the
+  rate of the firmware and everything for the bootloader at 500000 baud. Then the search starts again.
 
 ## Requests
 
-An answer has the tag of its request and the kind plus `80`. Its first byte is the outcome, but that of Hello.
+An answer has the tag of its request and the kind plus `80`. Its first byte is the outcome, except for Hello.
 
 | kind | request | content                                                                        | answer                                   |
 | ---- | ------- | ------------------------------------------------------------------------------ | ---------------------------------------- |
@@ -61,13 +60,13 @@ An answer has the tag of its request and the kind plus `80`. Its first byte is t
 | 4       | a value is not valid                    | 9       | no room in the grounds container     |
 | 10      | the ready machine had a fault, which is acknowledged now: the next request can start | | |
 
-After a refused Set a Hello brings all values again, so that the entities show those of the power board.
+After a refused Set, a Hello requests all values again.
 
 - **Key:** byte 0 has the number of the drink, 1 to 50, and the profile in bits 6 and 7. Byte 1 has the size: 0 small, 1 medium, 2 large.
 - **Recipe:** the key, with the strength in bits 2 to 4 and the kind of the tea in bits 5 to 7 of byte 1. Byte 2 is the coffee of each brewing in
   ml. Byte 3 is the milk in steps of 0.5 s, or the water in steps of 5 ml.
 
-The recipe that the entities show is asked for when the drink, the size or the profile changes, and when its changed recipe does.
+The recipe that the entities show is requested when the drink, the size, the profile or the stored recipe changes.
 
 ## State
 
@@ -92,15 +91,15 @@ power board, else 0.
 | 23-32  | mains voltage in V, position of the brew unit, water of the pump job in ml, water above the low mark in ml, seconds until auto-off |
 | 33-38  | coffee in ml, milk in 0.1 s and water in ml of this drink                                   |
 | 39-42  | damaged messages of the display board and of this module                                    |
-| 43     | how often the hopper was filled up at the display, wrapping. Beans Left begins anew when it grows |
+| 43     | how often the hopper was refilled at the display, wrapping. Beans Left is reset when it increases |
 
 The full power of the boiler is V² / 37.8 ohms.
 
 ## Changed values
 
 Kind `42` has records `[first number 2][count 1][values 4 each]`. The power board sends all values after a Hello, and each changed one by itself.
-The component acknowledges each message with the kind `c2`, the same tag and no content, else it comes again after 200 ms. A message
-without a record only asks for a sign of life. Nothing is read by a timer.
+The component acknowledges each message with the kind `c2`, the same tag and no content, otherwise it is repeated after 200 ms. A message
+without a record is a keep-alive.
 
 | number            | values                                                                               |
 | ----------------- | ------------------------------------------------------------------------------------ |
@@ -112,37 +111,94 @@ without a record only asks for a sign of life. Nothing is read by a timer.
 | 9048 + 6 × profile | name (4 values, UTF-8), favourites (2 values, a bit for each drink)                 |
 | 9072 + 6 × place  | name of the beans (4 values), then a byte each: dial of the grinder, temperature + 1, strength: 1 stronger, 2 weaker, roast: 1 light, 2 medium, 3 dark. The last value is the good cup: time in 0.1 s (2), thickness (1), 0 |
 
-A value that a Set on its way changes is not taken from the power board, as it may be the one before. All bytes that an entity does not change
-are kept.
+While a Set is pending, its values are not taken from the power board, as they may be outdated. Bytes that an entity does not change are kept.
 
 Counters have lower numbers, see `publish_value_()` in `ecam452.cpp`.
 
 ## Display board
 
-The content of request `07` is a message for the loader of the display board or for its firmware, which begins with `f5`. The
-[documentation of the firmware](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/display-update.md) has all
-messages, and `components/ecam452/display_installer.h` uses them:
+The content of request `07` is a message for the display board. Messages for its bootloader and for updates start with `f5`, see its
+[documentation](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/display/update.md) and
+`components/ecam452/display_installer.h`:
 
-- `f5 01` asks for the version after a Hello, and when byte 13 of the state changes. It keeps a loader for 10 s, so `f5 06` follows at once if the
-  loader has a firmware.
-- An installation asks with `f5 01`, restarts the firmware with `f5 02` if it runs, and repeats `f5 01` until the loader answers. Then come
-  `f5 03` until the flash is erased, `f5 04` for each 160 bytes, `f5 05` until the firmware is checked and `f5 06`. It ends when the new
-  version still answers 10 s after its first answer.
-- Each try of a request has a new tag, and the answers to the last eight tries of the current request count. All requests can be repeated.
-- If the display restarts in the middle, the installation begins anew, at most three times.
+- `f5 01` requests the version after a Hello and when byte 13 of the state changes. It keeps the bootloader active for 10 s, so `f5 06` follows at once
+  if the bootloader has a firmware.
+- An installation sends `f5 01`, restarts a running firmware with `f5 02`, and repeats `f5 01` until the bootloader answers. Then follow `f5 03` until the
+  flash is erased, `f5 04` for each 160 bytes, `f5 05` until the firmware is verified and `f5 06`. It is complete when the new version still
+  answers 10 s after its first answer.
+- Each try of a request has a new tag, and answers to the last eight tries of the current request are accepted. All requests can be repeated.
+- If the display restarts during an installation, the installation starts over, up to three times.
 - If the display does not answer for 15 s or does not restart, the installation is stored. `f5 01` then follows after the next start of the ESP32
-  without a wait for the standby, because the loader listens for 500 ms.
+  without waiting for the standby, as the bootloader listens for 500 ms.
 
-Contents that begin with `f6` are for its firmware, see its
-[documentation](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/display-module.md). `components/ecam452/display_talk.h` sends them only
-while nothing with `f5` is asked:
+Messages for the firmware start with `f6`, see its
+[documentation](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/display/module.md). `components/ecam452/display_talk.h` sends them
+only while no `f5` request is pending:
 
-- `f6 01` looks for a press every 2 s, and every 0.2 s while the tiles are shown. A press is done once for its number.
+- `f6 01` polls for a press every 2 s, and every 0.2 s while the tiles are shown. Each press number is handled once.
 - `f6 02` has the content of a tile, and `f6 03` the versions and updates, each after a change and after a restart of the display.
-- Before the restart for an update of a board an `f6 03` announces it. The update begins with its answer, or after 1 s.
-- `f6 04` to `f6 07` install the [pictures](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/display-pictures.md), see
-  `components/ecam452/picture_installer.h`. Only sectors with another check value are fetched. If one differs, the first sector of the index comes again as
-  the last one.
-- Without an answer to three requests the next one follows after 60 s, or after 5 s if the display has answered before.
+- An `f6 03` announces the update of a board before its restart. The update starts with the answer, or after 1 s.
+- `f6 04` to `f6 07` install the [pictures](https://github.com/fuchskurt/OpenHAF/blob/main/devices/coffee/ecam452/docs/display/pictures.md), see
+  `components/ecam452/picture_installer.h`. Only sectors with a different checksum are downloaded. If one differs, the first sector of the index is
+  written again as the last one.
+- After three requests without an answer the next one follows after 60 s, or after 5 s if the display has answered before.
 
-While remote control is set to `kein Modul` at the display, the power board drives the EN-Pin (J1A pin 7) high. The port stays open for updates.
+While remote control is set to `kein Modul` at the display, the power board drives the EN-Pin (J1A pin 7) high. The UART stays active for updates.
+
+## Releases
+
+`firmware.json` describes the latest release:
+
+```json
+{
+  "format": 1,
+  "version": "0.5.0",
+  "protocol": 1,
+  "release": "https://github.com/fuchskurt/OpenHAF/releases/tag/ecam452-v0.5.0",
+  "files": {
+    "power": { "url": "0.5.0/power.update", "size": 120736, "sha256": "..." },
+    "display": { "url": "0.5.0/display.update", "size": 95136, "sha256": "..." },
+    "pictures": { "url": "0.5.0/pictures.update", "size": 6926820, "sha256": "..." }
+  }
+}
+```
+
+- `format` is the version of this file, and `protocol` that of the [messages](#connection). A release with other numbers is not offered.
+- `url` is absolute or relative to `firmware.json`. The version in the path keeps a download consistent while a new release is published.
+- All files have the same `version`. `firmware.json` has up to 4096 bytes.
+- The server has to support `Range` for the pictures and for interrupted downloads. HTTPS certificates are verified.
+
+### Update sequence
+
+`components/ecam452/updater.h` installs the parts that do not have the version of the release:
+
+1. Read `firmware.json`.
+2. Download the firmware of the power board and the display into the flash of the ESP32, and verify the size, the SHA-256 and the checksum in the file.
+3. Wait for the standby. Install the power board, then the display. Each new version has to answer before the next step.
+4. Stream the pictures to the display. The sectors have checksums of their own, so their SHA-256 is not used.
+
+Failed downloads continue with the missing bytes after 5 s. After five failures in a row, or a wrong checksum, the update starts over at step 1 after a
+minute, up to five tries. A new connection is only opened while the machine is ready, in standby or not connected, as it can block the ESP32 for
+several seconds. The server name is resolved in the background. Without a network the update waits and uses up no tries. The pending update is stored and resumed after a restart of the ESP32, up to five times.
+
+### Firmware in the flash of the ESP32
+
+The files are in the last 256 KiB of the inactive OTA partition:
+
+| Offset  | Size    | Contents                       |
+| ------- | ------- | ------------------------------ |
+| 0       | 4 KiB   | Record of the power board file |
+| 0x1000  | 124 KiB | File for the power board       |
+| 0x21000 | 4 KiB   | Record of the display file     |
+| 0x22000 | 96 KiB  | File for the display           |
+
+A record has `ECST`, the board (1 power board, 2 display), three zeros, version and length (4 bytes each), the SHA-256 of the file and the CRC-32 of
+these 48 bytes. It is erased before the file changes and written after the file was verified, so a partial file has no record. Both checksums are
+verified again before each installation.
+
+The files survive a restart and are installed without a network, as the bootloaders only listen briefly after power-up. While the files are
+written or installed, the update lock of ESPHome refuses an OTA update of the ESP32. While the update waits for the user the lock is
+released. Files that an OTA update has overwritten are downloaded again.
+
+A board without a firmware gets the stored file at once. Without one the file is downloaded. After a damaged or incomplete download, or if the
+release cannot be installed, the next attempt follows after 10 minutes.

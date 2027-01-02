@@ -1,5 +1,5 @@
 // Test of display_installer.h on a PC against a model of the display board and of the power board, see
-// docs/display-update.md of the firmware.
+// docs/display/update.md of the firmware.
 //
 //   g++ -std=c++17 -Wall -Wextra -O1 -Icomponents/ecam452 tests/display_installer_test.cpp -o display_installer_test
 //   ./display_installer_test
@@ -49,7 +49,7 @@ struct Place {
   bool can_start() const { return this->has_seal && packet_crc(this->flash, this->length) == this->crc; }
 };
 
-// Display board with its loader, as docs/display-update.md describes it.
+// Display board with its loader, as docs/display/update.md describes it.
 class Display {
  public:
   enum class Mode { OFF, LOADER, BOOTING, FIRMWARE };

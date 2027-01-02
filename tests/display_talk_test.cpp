@@ -108,7 +108,7 @@ class Network : public PictureSource {
   int turn_{0};
 };
 
-// Firmware of the display, as docs/display-module.md describes it.
+// Firmware of the display, as docs/display/module.md describes it.
 class Display {
  public:
   std::map<size_t, uint32_t> sums;  // of the flash

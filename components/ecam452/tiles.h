@@ -15,7 +15,7 @@
  */
 #pragma once
 
-// Tiles with states of Home Assistant, see docs/display-module.md of the firmware. This file has no dependency on
+// Tiles with states of Home Assistant, see docs/display/module.md of the firmware. This file has no dependency on
 // ESPHome, so that it can be tested on a PC.
 
 #include <cstdint>

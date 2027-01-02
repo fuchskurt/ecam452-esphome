@@ -1,7 +1,7 @@
 # Defaults, the device file can set them, too.
 substitutions:
   bean_capacity: "420" # g of beans in a full hopper
-  pictures_url: "" # file with the pictures of the display, empty for none
+  firmware_url: https://fuchskurt.github.io/OpenHAF/coffee/ecam452/firmware.json # firmware and pictures
 
 external_components:
   - source:
@@ -36,7 +36,9 @@ time:
 http_request:
   # The power board counts as lost after 5 s.
   timeout: 4s
-  # A release has addresses with many characters.
+  # The name lookup of a redirect blocks for up to 7 s per DNS server.
+  watchdog_timeout: 30s
+  # Room for long headers.
   buffer_size_rx: 4096
   buffer_size_tx: 2048
 
@@ -51,17 +53,9 @@ ecam452:
 
 update:
   - platform: ecam452
-    id: power_board_update
-    name: "Power Board Firmware"
-  - platform: ecam452
-    board: display
-    id: display_update
-    name: "Display Firmware"
-  - platform: ecam452
-    board: pictures
-    id: pictures_update
-    name: "Display Pictures"
-    url: ${pictures_url}
+    id: machine_update
+    name: "Machine Firmware"
+    url: ${firmware_url}
 
 binary_sensor:
   - platform: ecam452
@@ -398,15 +392,13 @@ button:
     action: beans_refilled
     name: "Beans Refilled"
     icon: mdi:seed-plus
-  # Compares the pictures of the display with the file, also with the same version, and writes what differs.
+  # Compares all pictures of the display with the release and writes what differs.
   - platform: template
     name: "Repair Display Pictures"
     icon: mdi:image-refresh
     entity_category: config
     on_press:
-      - update.perform:
-          id: pictures_update
-          force_update: true
+      - lambda: id(machine_update).repair_pictures();
 
   # Programs
 

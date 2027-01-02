@@ -4,7 +4,6 @@ substitutions:
   uart_tx_pin: GPIO3 # ESP TX -> STM32 RX
   uart_rx_pin: GPIO2 # ESP RX <- STM32 TX
   bean_capacity: "420" # g of beans in a full hopper
-  pictures_url: "" # address of pictures.update for the display
   wlan_disable_pin: GPIO14 # TFT WLAN-disable request input
 
 esp32:

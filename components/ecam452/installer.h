@@ -27,7 +27,7 @@
 
 namespace esphome::ecam452 {
 
-// File that `cargo make ota` of the firmware makes: "ECMU", the version (3), a zero, the seal and the firmware.
+// File for the power board: "ECMU", the version (3), a zero, the seal and the firmware.
 // The seal has the length and the CRC-32 of the firmware (4 each).
 static constexpr size_t FILE_HEAD = 16;
 static constexpr size_t FILE_SEAL = 8;

@@ -21,6 +21,7 @@
 #include "ecam452_protocol.h"
 #include "installer.h"
 #include "link.h"
+#include "updater.h"
 #include "values.h"
 
 #include "esphome/core/component.h"
@@ -60,6 +61,7 @@
 namespace esphome::ecam452 {
 
 class ECAM452 : public Component,
+                public Machine,
 #ifdef USE_OTA_STATE_LISTENER
                 public ota::OTAGlobalStateListener,
 #endif
@@ -222,7 +224,6 @@ class ECAM452 : public Component,
   void run(Function function);
   // The water filter was taken out, and no new one follows.
   void remove_filter();
-  // Take back the picture rate that only the display can set, if its picture cannot be read.
   void power_on() { this->run(Function::SWITCH_ON); }
   void power_off() { this->run(Function::SWITCH_OFF); }
   void power_toggle();
@@ -279,52 +280,27 @@ class ECAM452 : public Component,
   // Back to the recipe of the firmware.
   void reset_recipe();
 
-  // --- Firmware of the power board ---
-  // Install the firmware of a `file` with this length, which has to stay there. Returns whether it begins.
-  bool install(const uint8_t *file, size_t length);
-  bool is_installing() const { return this->install_ != Install::NONE || this->announced_ == Part::POWER; }
-  float get_install_progress() const { return this->installer_.progress(); }
-  // Whether the loader waits for a firmware.
-  bool is_empty() const { return this->link_.is_empty(); }
-  bool is_silent() const { return this->link_.is_silent(); }
-  // Whether an installation waits since before the start of this ESP32.
-  bool is_install_waiting() const {
-    return this->is_install_waiting_ && !this->is_install_paused_ && !this->is_installing();
+  // --- Updates, see updater.h ---
+  std::optional<uint32_t> version_of(Part part) const override;
+  Readiness readiness_of(Part part) const override;
+  bool may_connect() const override;
+  bool install(Part part, const StoredFile &file, bool is_resumed) override;
+  bool install_pictures(PictureSource *source) override;
+  bool is_busy(Part part) const override;
+  float progress_of(Part part) const override;
+  Stage ending_of(Part part) const override { return this->endings_[static_cast<size_t>(part)].stage; }
+  const char *power_error() const override { return this->install_error_; }
+  bool is_stored(Part part) const override;
+  bool is_due(Part part) const override;
+  void store(Part part) override;
+  void tell(const std::string &text) override { this->tell_request(text); }
+  // Version of the release, 0 if it cannot be installed.
+  void set_offer(uint32_t version) {
+    for (const Part part : {Part::POWER, Part::DISPLAY, Part::PICTURES})
+      this->offers_[static_cast<size_t>(part)] = version;
   }
-  // Forget it, for an ESP32 without a firmware for the power board.
-  void forget_install() { this->remember_install_(false); }
-  // Version, empty while it is not known.
-  const std::string &get_firmware() const { return this->link_.firmware(); }
 
-  // --- Firmware of the display board ---
-  // Install the firmware of a `file` with this length, which has to stay there. Returns whether it begins.
-  bool install_display(const uint8_t *file, size_t length);
-  bool is_installing_display() const { return this->display_.is_running() || this->announced_ == Part::DISPLAY; }
-  // Go on with an installation that a restart of this ESP32 has ended. Returns whether it begins.
-  bool resume_display(const uint8_t *file, size_t length);
-  // Whether an installation waits since before the start of this ESP32, and can begin now.
-  bool is_display_waiting() const;
-  // Whether the display has no firmware and its loader can take one now.
-  bool is_display_empty() const { return this->display_.is_empty() && !this->is_installing(); }
-  // Whether the display does not answer.
-  bool is_display_silent() const {
-    return this->may_ask_display_() && this->display_.program() == DisplayInstaller::Program::UNKNOWN;
-  }
-  const DisplayInstaller &get_display() const { return this->display_; }
-
-  // --- Pictures of the display, tiles and versions ---
-  // Install the file of a `source`, which has to stay there. Returns whether it begins.
-  bool install_pictures(PictureSource *source);
-  const PictureInstaller &get_pictures() const { return this->pictures_; }
-  // Whether the display has told which pictures it has, and their version, 0 without whole ones.
-  bool knows_pictures() const { return this->talk_.is_present(); }
-  uint32_t get_pictures_version() const {
-    return this->new_pictures_ != 0 ? this->new_pictures_ : this->talk_.glance().pictures;
-  }
-  // Version that this ESP32 can install, 0 for none.
-  // Whether the machine waits, so that a connection of the network, which can stop the loop for seconds, delays nothing.
-  bool may_connect() const { return this->state_.is_ready() || this->state_.is_standby(); }
-  void set_offer(Part part, uint32_t version) { this->offers_[static_cast<size_t>(part)] = version; }
+  // --- Tiles of the display ---
   // Content of a tile, empty for none.
   void set_tile(uint8_t place, std::vector<uint8_t> content) { this->talk_.set_tile(place, std::move(content)); }
   // Whether Home Assistant is connected. Without it the display shows no tiles.
@@ -404,14 +380,23 @@ class ECAM452 : public Component,
   uint16_t beans_value_() const;
 
   // --- Display board ---
+  bool is_installing_() const { return this->install_ != Install::NONE || this->announced_ == Part::POWER; }
+  bool is_installing_display_() const { return this->display_.is_running() || this->announced_ == Part::DISPLAY; }
+  // Whether the loader of the display has no firmware and can take one.
+  bool is_display_empty_() const { return this->display_.is_empty() && !this->is_installing_(); }
   bool may_ask_display_() const;
-  void begin_display_(const uint8_t *file, size_t length);
+  void begin_display_();
+  void install_power_(bool is_resumed);
   void run_display_();
   void end_display_();
   void send_display_(uint8_t tag, const std::vector<uint8_t> &content);
   void on_display_(const Packet &packet);
   void run_talk_();
   void end_pictures_();
+  // Version of the pictures that the display has, 0 without whole ones.
+  uint32_t get_pictures_version_() const {
+    return this->new_pictures_ != 0 ? this->new_pictures_ : this->talk_.glance().pictures;
+  }
   std::array<uint8_t, 5> time_() const;
   News news_() const;
   // Show what became of an update on the display for a while.
@@ -428,6 +413,10 @@ class ECAM452 : public Component,
     RUNNING,     // the installer talks to the loader
     STARTING,    // the firmware has to answer after a seal without an answer
   };
+  // An installation of the power board that waits for the next start of this ESP32.
+  bool is_install_waiting_now_() const {
+    return this->is_install_waiting_ && !this->is_install_paused_ && !this->is_installing_();
+  }
   void begin_restart_();
   void begin_loader_(uint32_t patience);
   void run_install_();
@@ -452,8 +441,8 @@ class ECAM452 : public Component,
   ESPPreferenceObject install_pref_;
   bool is_install_waiting_{false};
   bool is_install_paused_{false};  // until the next start of this ESP32
-  const uint8_t *file_{nullptr};
-  size_t file_length_{0};
+  StoredFile file_;
+  const char *install_error_{""};
   uint8_t restarts_left_{0};
   bool has_restarted_{false};  // the firmware has confirmed a restart
   uint32_t install_ms_{0};
@@ -505,8 +494,7 @@ class ECAM452 : public Component,
   std::array<Ending, PARTS> endings_{};
   std::optional<Part> announced_;  // its update begins once the display knows it
   uint32_t announced_ms_{0};
-  const uint8_t *display_file_{nullptr};
-  size_t display_length_{0};
+  StoredFile display_file_;
   int module_percent_{-1};  // of an update of this ESP32, -1 = none
   bool is_linked_{false};
 #ifdef USE_TIME

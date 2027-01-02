@@ -16,7 +16,7 @@
 
 #pragma once
 
-// State of the display board, and installation of a firmware by its loader, see docs/display-update.md of its
+// State of the display board, and installation of a firmware by its loader, see docs/display/update.md of its
 // firmware. This file has no dependency on ESPHome, so that it can be tested on a PC.
 
 #include <algorithm>
