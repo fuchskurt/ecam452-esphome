@@ -15,7 +15,7 @@
  */
 #pragma once
 
-// Installation of the pictures of the display, see docs/display-pictures.md of its firmware. Only sectors that differ
+// Installation of the pictures of the display, see docs/display/pictures.md of its firmware. Only sectors that differ
 // are fetched and sent, the index with the sectors 7 to 0 as the last ones. This file has no dependency on ESPHome, so
 // that it can be tested on a PC.
 
@@ -38,6 +38,8 @@ struct PictureHead {
   // Sectors of the flash, and those of the index, which the file always has.
   static constexpr size_t SECTORS = 4096;
   static constexpr size_t INDEX = 8;
+  // Longest file: its head, its table and sectors that cannot be packed.
+  static constexpr size_t FILE_MAX = LENGTH + 8 * (SECTORS + 1) + 4096 * SECTORS;
 
   uint32_t version{0};  // major, minor and patch from the third byte downwards
   uint16_t sectors{0};

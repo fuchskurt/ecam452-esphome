@@ -21,6 +21,9 @@
 #include <cstring>
 
 #include "esphome/core/log.h"
+#ifdef USE_NETWORK
+#include "esphome/components/network/util.h"
+#endif
 
 namespace esphome::ecam452 {
 
@@ -45,6 +48,8 @@ static constexpr uint32_t STEP_MS = 50;
 static constexpr uint32_t LAST_MS = 300;
 
 static const char *const NO_ANSWER = "the machine does not answer";
+// Within REPLUG_MS.
+static const char *const REPLUG_TEXT = "Update waits: pull the plug of the machine and put it in again within 30 s";
 
 static void publish(sensor::Sensor *s, float value) {
   if (s != nullptr)
@@ -269,7 +274,7 @@ void ECAM452::on_lost_() {
 // ---------------------------------------------------------------------------
 
 const char *ECAM452::refusal_() const {
-  if (this->is_installing() || this->is_installing_display())
+  if (this->is_installing_() || this->is_installing_display_())
     return "an installation runs";
   if (this->link_.messages() == 0)
     return NO_ANSWER;
@@ -278,7 +283,7 @@ const char *ECAM452::refusal_() const {
 
 bool ECAM452::ask_(Kind kind, std::vector<uint8_t> content, const std::string &name) {
   const char *reason = name.empty() ? nullptr : this->refusal_();
-  if (reason == nullptr && !this->is_installing() && this->link_.ask({kind, std::move(content), name}))
+  if (reason == nullptr && !this->is_installing_() && this->link_.ask({kind, std::move(content), name}))
     return true;
   if (!name.empty())
     this->tell_request(name + " refused: " + (reason != nullptr ? reason : NO_ANSWER));
@@ -1058,34 +1063,23 @@ void ECAM452::publish_recipe_() {
 // Firmware of the power board
 // ---------------------------------------------------------------------------
 
-bool ECAM452::install(const uint8_t *file, size_t length) {
-  if (this->is_installing() || length <= FILE_HEAD)
-    return false;
-  if (this->is_installing_display()) {
-    this->tell_request("Update refused: the display gets its firmware");
-    return false;
-  }
-  // A firmware with other messages checks it itself.
-  if (this->has_state_ && !this->state_.is_standby()) {
-    this->pause_install_();
-    return false;
-  }
-  ESP_LOGI(TAG, "Installing a firmware on the power board");
+void ECAM452::install_power_(bool is_resumed) {
+  ESP_LOGI(TAG, "Installing firmware %s on the power board",
+           DisplayInstaller::version_text(this->file_.version).c_str());
   this->is_install_paused_ = false;
-  this->file_ = file;
-  this->file_length_ = length;
   this->pending_brew_.content.clear();
   this->has_restarted_ = false;
   // A power board without a firmware is in its loader already.
   const bool is_silent = this->link_.is_silent();
   this->restarts_left_ = is_silent ? 0 : RESTARTS;
+  if (is_silent && !is_resumed && !this->link_.is_empty())
+    this->tell_request(REPLUG_TEXT);
   this->remember_install_(is_silent);
   if (is_silent) {
     this->begin_loader_(REPLUG_MS);
   } else {
     this->announce_(Part::POWER);
   }
-  return true;
 }
 
 // The plug of the machine is that of this ESP32, too, so the installation goes on after its start.
@@ -1102,7 +1096,7 @@ void ECAM452::remember_install_(bool is_waiting) {
 void ECAM452::pause_install_() {
   this->remember_install_(true);
   this->is_install_paused_ = true;
-  this->tell_request("Update waits: turn the machine off and press Install again, or pull its plug and put it in again");
+  this->tell_request("Update waits: turn the machine off, or pull its plug and put it in again");
 }
 
 void ECAM452::begin_restart_() {
@@ -1119,7 +1113,7 @@ void ECAM452::begin_loader_(uint32_t patience) {
   this->is_lost_ = true;
   this->has_state_ = false;
   this->use_baud_(Link::SLOW_BAUD);
-  this->installer_.begin(this->file_, this->file_length_, patience, millis());
+  this->installer_.begin(this->file_.data, this->file_.length, patience, millis());
 }
 
 void ECAM452::run_install_() {
@@ -1168,8 +1162,7 @@ void ECAM452::seek_loader_again_() {
     this->restarts_left_--;
     this->begin_restart_();
   } else if (!this->has_restarted_ && !this->is_install_waiting_) {
-    ESP_LOGW(TAG, "The power board does not restart: pull the plug and put it in again within %u s",
-             (unsigned) (REPLUG_MS / 1000));
+    this->tell_request(REPLUG_TEXT);
     this->remember_install_(true);
     this->begin_loader_(REPLUG_MS);
   } else {
@@ -1183,6 +1176,7 @@ void ECAM452::end_install_(const char *error) {
     ESP_LOGI(TAG, "The firmware is sent, the power board starts it");
   } else {
     ESP_LOGE(TAG, "Installation failed: %s", error);
+    this->install_error_ = error;
   }
   this->tell_ending_(Part::POWER, error == nullptr ? Stage::DONE : Stage::FAILED);
   if (this->install_ == Install::RUNNING)
@@ -1199,50 +1193,9 @@ bool ECAM452::may_ask_display_() const {
   return this->install_ == Install::NONE && !this->link_.is_silent() && this->has_state_ && this->link_.is_known();
 }
 
-bool ECAM452::install_display(const uint8_t *file, size_t length) {
-  if (this->is_installing_display() || length <= DISPLAY_FILE_HEAD)
-    return false;
-  const char *reason = nullptr;
-  if (this->is_installing() || this->is_install_waiting()) {
-    reason = "the power board gets its firmware";
-  } else if (this->link_.messages() == 0) {
-    reason = "the machine does not answer";
-  } else if (!this->link_.is_known()) {
-    reason = "update the power board first";
-  } else if (!this->has_state_) {
-    reason = "the machine does not answer";
-  } else if (!this->state_.is_standby() && !this->display_.is_empty()) {
-    reason = "turn the machine off first";
-  }
-  if (reason != nullptr) {
-    this->tell_request(std::string("Display update refused: ") + reason);
-    return false;
-  }
-  ESP_LOGI(TAG, "Installing a firmware on the display board");
-  this->display_order_.begin();
-  this->display_file_ = file;
-  this->display_length_ = length;
-  this->announce_(Part::DISPLAY);
-  return true;
-}
-
-void ECAM452::begin_display_(const uint8_t *file, size_t length) {
+void ECAM452::begin_display_() {
   this->pending_brew_.content.clear();
-  this->display_.begin(file, length, millis());
-}
-
-bool ECAM452::is_display_waiting() const {
-  return !this->is_installing_display() && !this->is_install_waiting() && this->may_ask_display_() &&
-         this->display_order_.is_due(this->state_.is_standby() || this->display_.is_empty());
-}
-
-bool ECAM452::resume_display(const uint8_t *file, size_t length) {
-  if (!this->is_display_waiting() || length <= DISPLAY_FILE_HEAD)
-    return false;
-  ESP_LOGI(TAG, "Going on with the firmware of the display board");
-  this->display_order_.resume();
-  this->begin_display_(file, length);
-  return true;
+  this->display_.begin(this->display_file_.data, this->display_file_.length, millis());
 }
 
 void ECAM452::remember_display_() {
@@ -1378,7 +1331,7 @@ News ECAM452::news_() const {
       0,
 #endif
       parse_version(this->link_.firmware().c_str()), parse_version(this->display_.version().c_str()),
-      this->get_pictures_version()};
+      this->get_pictures_version_()};
   News news;
   for (size_t i = 0; i < PARTS; i++) {
     const Part part = static_cast<Part>(i);
@@ -1395,7 +1348,7 @@ News ECAM452::news_() const {
       item.percent = static_cast<uint8_t>(this->pictures_.progress());
     } else if (this->endings_[i].stage != Stage::NONE && millis() - this->endings_[i].since < ENDING_MS) {
       item.stage = this->endings_[i].stage;
-    } else if (item.offered != 0 && item.running != item.offered && (item.running != 0 || part == Part::PICTURES)) {
+    } else if (item.running < item.offered && (item.running != 0 || part == Part::PICTURES)) {
       item.stage = Stage::WAITING;
     }
   }
@@ -1419,7 +1372,114 @@ void ECAM452::run_announced_() {
   if (part == Part::POWER) {
     this->begin_restart_();
   } else {
-    this->begin_display_(this->display_file_, this->display_length_);
+    this->begin_display_();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Updates
+// ---------------------------------------------------------------------------
+
+std::optional<uint32_t> ECAM452::version_of(Part part) const {
+  const auto known = [](const std::string &text) {
+    const uint32_t version = parse_version(text.c_str());
+    return version != 0 ? std::optional<uint32_t>(version) : std::nullopt;
+  };
+  switch (part) {
+    case Part::POWER:
+      return this->link_.is_empty() && !this->is_installing_() ? 0 : known(this->link_.firmware());
+    case Part::DISPLAY:
+      return this->is_display_empty_() ? 0 : known(this->display_.version());
+    case Part::PICTURES:
+      return this->talk_.is_present() ? std::optional<uint32_t>(this->get_pictures_version_()) : std::nullopt;
+    default:
+      return std::nullopt;
+  }
+}
+
+Machine::Readiness ECAM452::readiness_of(Part part) const {
+  if (this->is_installing_() || this->is_installing_display_() || this->pictures_.is_running())
+    return Readiness::NOT_YET;
+  const bool is_on = this->has_state_ && !this->state_.is_standby();
+  switch (part) {
+    case Part::POWER:
+      // A firmware with other messages checks the standby itself.
+      if (this->link_.is_known() && !this->has_state_)
+        return Readiness::NOT_YET;
+      return is_on ? Readiness::SWITCHED_ON : Readiness::READY;
+    case Part::DISPLAY:
+      if (this->is_install_waiting_now_() || !this->may_ask_display_())
+        return Readiness::NOT_YET;
+      return is_on && !this->display_.is_empty() ? Readiness::SWITCHED_ON : Readiness::READY;
+    case Part::PICTURES:
+      return this->refusal_() == nullptr && this->talk_.is_present() ? Readiness::READY : Readiness::NOT_YET;
+    default:
+      return Readiness::NOT_YET;
+  }
+}
+
+bool ECAM452::may_connect() const {
+#ifdef USE_NETWORK
+  if (!network::is_connected())
+    return false;
+#endif
+  return !this->is_installing_() && !this->is_installing_display_() &&
+         (!this->has_state_ || this->state_.is_ready() || this->state_.is_standby());
+}
+
+bool ECAM452::install(Part part, const StoredFile &file, bool is_resumed) {
+  // A loader listens only for a moment after power-up, so a display that is due does not wait for the standby.
+  const bool is_possible = part == Part::DISPLAY && is_resumed ? this->is_due(part)
+                                                               : this->readiness_of(part) == Readiness::READY;
+  if (!is_possible)
+    return false;
+  this->endings_[static_cast<size_t>(part)] = {};
+  if (part == Part::POWER) {
+    this->file_ = file;
+    this->install_power_(is_resumed);
+    return true;
+  }
+  ESP_LOGI(TAG, "Installing firmware %s on the display board", DisplayInstaller::version_text(file.version).c_str());
+  this->display_file_ = file;
+  if (is_resumed) {
+    // The loader listens only for a moment, so the display is not told before.
+    this->display_order_.resume();
+    this->begin_display_();
+  } else {
+    this->display_order_.begin();
+    this->announce_(Part::DISPLAY);
+  }
+  return true;
+}
+
+bool ECAM452::is_busy(Part part) const {
+  return part == Part::POWER     ? this->is_installing_()
+         : part == Part::DISPLAY ? this->is_installing_display_()
+                                 : this->pictures_.is_running();
+}
+
+float ECAM452::progress_of(Part part) const {
+  return part == Part::POWER     ? this->installer_.progress()
+         : part == Part::DISPLAY ? this->display_.progress()
+                                 : this->pictures_.progress();
+}
+
+bool ECAM452::is_stored(Part part) const {
+  return part == Part::POWER ? this->is_install_waiting_ : this->display_order_.resumes() > 0;
+}
+
+bool ECAM452::is_due(Part part) const {
+  if (part == Part::POWER)
+    return this->is_install_waiting_now_();
+  return !this->is_installing_display_() && !this->is_install_waiting_now_() && this->may_ask_display_() &&
+         this->display_order_.is_due(this->state_.is_standby() || this->display_.is_empty());
+}
+
+void ECAM452::store(Part part) {
+  if (part == Part::POWER) {
+    this->pause_install_();
+  } else {
+    this->tell_request("Update waits: turn the machine off");
   }
 }
 
@@ -1434,6 +1494,7 @@ bool ECAM452::install_pictures(PictureSource *source) {
     return false;
   }
   ESP_LOGI(TAG, "Installing the pictures of the display");
+  this->endings_[static_cast<size_t>(Part::PICTURES)] = {};
   this->pictures_.begin(source, parse_version(this->display_.version().c_str()), millis());
   return true;
 }
